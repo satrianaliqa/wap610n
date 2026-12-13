@@ -119,7 +119,12 @@ int websDefaultHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 			path[--nchars] = '\0';
 		}
 		nchars += gstrlen(websDefaultPage) + 2;
+		tmp = NULL;
 		fmtAlloc(&tmp, nchars, T("%s/%s"), path, websDefaultPage);
+		if (tmp == NULL) {
+			websError(wp, 503, T("Insufficient memory"));
+			return 1;
+		}
 		websRedirect(wp, tmp);
 		bfreeSafe(B_L, tmp);
 		return 1;
@@ -146,7 +151,12 @@ int websDefaultHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
       
 		websError(wp, 404, T("Cannot open URL"));
 		return 1;
-	} 
+	}
+#if (!defined(__NO_FCNTL) && !defined(WEBS_PAGE_ROM))
+	if (wp->docfd >= 0) {
+		fcntl(wp->docfd, F_SETFD, FD_CLOEXEC);
+	}
+#endif
 
 	if (websPageStat(wp, lpath, path, &sbuf) < 0) {
       /*
@@ -215,6 +225,9 @@ int websDefaultHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
  */
 		websWrite(wp, T("Server: %s\r\n"), WEBS_NAME);
 		bfree(B_L, date);
+	} else {
+		websWrite(wp, T("HTTP/1.0 200 OK\r\n"));
+		websWrite(wp, T("Server: %s\r\n"), WEBS_NAME);
 	}
 	flags |= WEBS_HEADER_DONE;
 
@@ -431,6 +444,9 @@ int websValidateUrl(webs_t wp, char_t *path)
  *	Copy the string so we don't destroy the original
  */
 	path = bstrdup(B_L, path);
+	if (path == NULL) {
+		return -1;
+	}
 
 	len = npart = 0;
 	parts[0] = NULL;
@@ -514,6 +530,10 @@ int websValidateUrl(webs_t wp, char_t *path)
 	if (npart || (gstrcmp(path, T("/")) == 0) || (path[0] == '\0')) 
    {
 		lpath = balloc(B_L, (gstrlen(dir) + 1 + len + 1) * sizeof(char_t));
+		if (lpath == NULL) {
+			bfree(B_L, path);
+			return -1;
+		}
 		gstrcpy(lpath, dir);
 
 		for (i = 0; i < npart; i++) 

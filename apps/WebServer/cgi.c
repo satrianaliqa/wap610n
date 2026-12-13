@@ -40,10 +40,26 @@ typedef struct {				/* Struct for CGI tasks which have completed */
 	char_t	**envp;				/* pointer to array of environment strings */
 	int		handle;				/* process handle of the task */
 	long	fplacemark;			/* seek location for CGI output file */
+	int		headerSent;			/* non-zero once HTTP status line emitted */
 	char_t  *cgiWebVarFile;
 } cgiRec;
 static cgiRec	**cgiList;		/* hAlloc chain list of wp's to be closed */
 static int		cgiMax;			/* Size of hAlloc list */
+
+int websCgiHasActive(void)
+{
+	int cid;
+
+	if (cgiList == NULL || cgiMax <= 0) {
+		return 0;
+	}
+	for (cid = 0; cid < cgiMax; cid++) {
+		if (cgiList[cid] != NULL) {
+			return 1;
+		}
+	}
+	return 0;
+}
 
 /************************************* Code ***********************************/
 
@@ -339,6 +355,7 @@ int websCgiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 			cgip->envp = envp;
 			cgip->wp = wp;
 			cgip->fplacemark = 0;
+			cgip->headerSent = 0;
 			fmtAlloc(&cgip->cgiWebVarFile, gstrlen(cgiWebVars) + 1, T("%s"), cgiWebVars);
 			websTimeoutCancel(wp);
 		}
@@ -356,7 +373,7 @@ int websCgiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 /*
  *	Any entry in the cgiList need to be checked to see if it has
  */
-void websCgiGatherOutput (cgiRec *cgip)
+static void websCgiGatherOutput(cgiRec *cgip, int finalPass)
 {
 	gstat_t	sbuf;
 	char_t	cgiBuf[FNAMESIZE];
@@ -374,14 +391,91 @@ void websCgiGatherOutput (cgiRec *cgip)
 		if (fdout >= 0) {
 			webs_t	wp = cgip->wp;
 			int		nRead;
-/*
- *			Write the HTTP header on our first pass
- */
-			if (cgip->fplacemark == 0) {
-				wp->flags &= ~WEBS_KEEP_ALIVE;
-				websWrite(wp, T("HTTP/1.0 200 OK\r\n"));
-			}
+#ifndef __NO_FCNTL
+			fcntl(fdout, F_SETFD, FD_CLOEXEC);
+#endif
 			glseek(fdout, cgip->fplacemark, SEEK_SET);
+/*
+ *			Write the HTTP status line on our first pass, honoring CGI "Status: NNN Reason"
+ */
+			if (!cgip->headerSent) {
+				nRead = gread(fdout, cgiBuf, FNAMESIZE);
+				if (nRead <= 0) {
+					gclose(fdout);
+					return;
+				}
+				if (nRead < 7 && !finalPass &&
+				    strncasecmp(cgiBuf, "Status:", (size_t)nRead) == 0) {
+					gclose(fdout);
+					return;
+				}
+				if (nRead >= 7 && strncasecmp(cgiBuf, "Status:", 7) == 0) {
+					char_t *nl = (char_t *)memchr(cgiBuf, '\n', (size_t)nRead);
+					if (nl == NULL && !finalPass && nRead < FNAMESIZE) {
+						gclose(fdout);
+						return;
+					}
+					{
+						int lineLen = (nl != NULL) ? (int)(nl - cgiBuf + 1) : nRead;
+						char statusLine[96];
+						int i = 7;
+						int outIdx = 0;
+						int code = 0;
+						while (i < lineLen && (cgiBuf[i] == ' ' || cgiBuf[i] == '\t')) {
+							i++;
+						}
+						while (i < lineLen && cgiBuf[i] != '\r' && cgiBuf[i] != '\n' &&
+						       outIdx < (int)(sizeof(statusLine) - 1)) {
+							unsigned char ch = (unsigned char)cgiBuf[i++];
+							if (ch >= 0x20 && ch != 0x7f) {
+								statusLine[outIdx++] = (char)ch;
+							}
+						}
+						while (outIdx > 0 && (statusLine[outIdx - 1] == ' ' || statusLine[outIdx - 1] == '\t')) {
+							outIdx--;
+						}
+						statusLine[outIdx] = '\0';
+						if (outIdx >= 3 &&
+						    statusLine[0] >= '1' && statusLine[0] <= '5' &&
+						    statusLine[1] >= '0' && statusLine[1] <= '9' &&
+						    statusLine[2] >= '0' && statusLine[2] <= '9' &&
+						    (outIdx == 3 || statusLine[3] == ' ')) {
+							code = (statusLine[0] - '0') * 100 +
+							       (statusLine[1] - '0') * 10 +
+							       (statusLine[2] - '0');
+						}
+						wp->flags &= ~WEBS_KEEP_ALIVE;
+						cgip->headerSent = 1;
+						if (code >= 100 && code <= 599) {
+							websWrite(wp, T("HTTP/1.0 %s\r\n"), statusLine);
+							cgip->fplacemark += lineLen;
+							if (nRead > lineLen) {
+								if (websWriteBlock(wp, cgiBuf + lineLen, nRead - lineLen) < 0) {
+									gclose(fdout);
+									return;
+								}
+								cgip->fplacemark += (nRead - lineLen);
+							}
+						} else {
+							websWrite(wp, T("HTTP/1.0 200 OK\r\n"));
+							if (websWriteBlock(wp, cgiBuf, nRead) < 0) {
+								gclose(fdout);
+								return;
+							}
+							cgip->fplacemark += nRead;
+						}
+					}
+				} else {
+					wp->flags &= ~WEBS_KEEP_ALIVE;
+					cgip->headerSent = 1;
+					websWrite(wp, T("HTTP/1.0 200 OK\r\n"));
+					if (websWriteBlock(wp, cgiBuf, nRead) < 0) {
+						gclose(fdout);
+						return;
+					}
+					cgip->fplacemark += nRead;
+				}
+			}
 			while ((nRead = gread(fdout, cgiBuf, FNAMESIZE)) > 0) {
 				if (websWriteBlock(wp, cgiBuf, nRead) < 0) {
 					break;
@@ -418,7 +512,7 @@ void websCgiCleanup()
 					continue;
 				}
 			} else {
-				websCgiGatherOutput(cgip);
+				websCgiGatherOutput(cgip, 0);
 			}
 			if (websCheckCgiProc(cgip->handle) == 0) {
 /*
@@ -427,7 +521,7 @@ void websCgiCleanup()
 #ifdef WIN
 				nTries = 0;
 				while ((cgip->fplacemark == 0) && (nTries < 100)) {
-					websCgiGatherOutput(cgip);
+					websCgiGatherOutput(cgip, 1);
 					if (cgip->fplacemark == 0) {
 						Sleep(10);
 					}
@@ -435,11 +529,11 @@ void websCgiCleanup()
 				}
 #else
 				if (websValid(wp)) {
-					websCgiGatherOutput(cgip);
+					websCgiGatherOutput(cgip, 1);
 				}
 #endif
 				if (websValid(wp)) {
-					if (cgip->fplacemark == 0) {
+					if (!cgip->headerSent && cgip->fplacemark == 0) {
 						websError(wp, 200, T("CGI generated no output"));
 					} else {
 						websDone(wp, 200);

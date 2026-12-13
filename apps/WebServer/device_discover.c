@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 
@@ -89,10 +90,18 @@ int dd_doSystem(char *format, ...)
 void dd_dump_data(unsigned char *data, int data_len)
 {
 	int offset=1;
-	unsigned char *dump_buf = (unsigned char *)malloc(data_len);
+	unsigned char *dump_buf;
+
+	if (data == NULL || data_len <= 0) {
+		return;
+	}
+	dump_buf = (unsigned char *)malloc((size_t)data_len);
+	if (dump_buf == NULL) {
+		return;
+	}
 	
-	memset(dump_buf, 0, data_len);
-	memcpy(dump_buf, data, data_len);
+	memset(dump_buf, 0, (size_t)data_len);
+	memcpy(dump_buf, data, (size_t)data_len);
 	
 	while((offset-1)<data_len){
 		if(!(*(dump_buf+(offset-1))&0xf0)){
@@ -126,9 +135,17 @@ int dd_print_string(const char *format, ...)
 
 int dd_print_packet(char *txPacket, int txPacketLen)
 {
-	char *debug = (char *)malloc(txPacketLen+1);
-	memset(debug, 0, txPacketLen+1);
-	memcpy(debug, txPacket, txPacketLen);
+	char *debug;
+
+	if (txPacket == NULL || txPacketLen <= 0) {
+		return -1;
+	}
+	debug = (char *)malloc((size_t)txPacketLen + 1);
+	if (debug == NULL) {
+		return -1;
+	}
+	memset(debug, 0, (size_t)txPacketLen + 1);
+	memcpy(debug, txPacket, (size_t)txPacketLen);
 	dd_print_string("%s\n", debug);
 	free(debug);
 
@@ -148,6 +165,7 @@ int dd_getIfMacStr(uint8_t *ifname, uint8_t *if_hw)
 		printf("open socket error !!\n");
 		return -1;
 	}
+	fcntl(skfd, F_SETFD, FD_CLOEXEC);
 
 	memset(&ifr, 0, sizeof(ifr));
 	strncpy(ifr.ifr_name, (const char *)ifname, IFNAMSIZ - 1);
@@ -172,12 +190,17 @@ int dd_getIfMac(char *ifname, unsigned char *if_hw)
 	unsigned char *ptr;
 	int skfd;
 
+	if (ifname == NULL || if_hw == NULL) {
+		return -1;
+	}
 	if((skfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
 		printf("open socket error !!\n");
 		return -1;
 	}
+	fcntl(skfd, F_SETFD, FD_CLOEXEC);
 
-	strncpy(ifr.ifr_name, ifname, 16);
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
 	if(ioctl(skfd, SIOCGIFHWADDR, &ifr) < 0) {
 		printf("get mac address of device fail !!\n");
 		close(skfd);
@@ -202,13 +225,17 @@ int dd_getIfIp(char *ifname, char *if_addr)
 	struct ifreq ifr;
 	int skfd = 0;
 
+	if (ifname == NULL || if_addr == NULL) {
+		return -1;
+	}
 	if((skfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
 		dd_print_string("getIfIp: open socket error");
 		return -1;
 	}
+	fcntl(skfd, F_SETFD, FD_CLOEXEC);
 
-	//strncpy(ifr.ifr_name, ifname, IF_NAMESIZE);
-	strncpy(ifr.ifr_name, ifname, 16);
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
 	if (ioctl(skfd, SIOCGIFADDR, &ifr) < 0) {
 		dd_print_string("getIfIp: ioctl SIOCGIFADDR error for %s", ifname);
 		close(skfd);
@@ -225,13 +252,17 @@ int dd_getIfNetmask(char *ifname, char *if_net)
 	struct ifreq ifr;
 	int skfd = 0;
 
+	if (ifname == NULL || if_net == NULL) {
+		return -1;
+	}
 	if((skfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
 		dd_print_string("getIfNetmask: open socket error");
 		return -1;
 	}
+	fcntl(skfd, F_SETFD, FD_CLOEXEC);
 
-	//strncpy(ifr.ifr_name, ifname, IF_NAMESIZE);
-	strncpy(ifr.ifr_name, ifname, 16);
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
 	if (ioctl(skfd, SIOCGIFNETMASK, &ifr) < 0) {
 		dd_print_string("getIfNetmask: ioctl SIOCGIFNETMASK error for %s\n", ifname);
 		close(skfd);
@@ -1594,8 +1625,13 @@ int device_discover_open(void)
 	if (discoverSocket < 0) {
 		printf("Unable to open discover socket on port <%d>!\n", DISCOVER_PORT);
 		return -1;
-	}else
+	}else {
+		int rawFd = socketGetHandle(discoverSocket);
+		if (rawFd >= 0) {
+			fcntl(rawFd, F_SETFD, FD_CLOEXEC);
+		}
 		printf("Create a socket for device discover successfully, the socket descript is %d\n", discoverSocket);
+	}
 	socketSetBufferSize(discoverSocket, -1, -1, 5120); //Expand the out buffer to 5120 bytes
 	socketCreateHandler(discoverSocket, SOCKET_READABLE, dd_socket_Event, 0);
 

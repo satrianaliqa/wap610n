@@ -39,7 +39,7 @@ details summary{cursor:pointer;font-weight:600;color:#0369a1;padding:2px 0;user-
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const S={st:{},wf:{},cf:{},wm:{current_wmm:'0',ac:{}},cl:[],rm:{},ex:{},slList:[],aclList:[],rtList:[],vlList:[],pfList:[],aps:[],selAp:-1,conAp:null,upSec:0,ioPrev:null,ioRate:{erx:0,etx:0,wrx:0,wtx:0},dgTool:'ping',dgHost:'1.1.1.1',dgOut:'Ready.',logType:'dmesg',logOut:'Click Refresh to load system log.',dirty:false};
-let T=0,tmToast=null,modalTimer=null,wpsAbort=null,lastAct=Date.now(),authPaused=false,pollTick=0;
+let T=0,tmToast=null,modalTimer=null,wpsAbort=null,lastAct=Date.now(),authPaused=false,pollTick=0,pollBusy=false;
 
 function msg(t){const e=$('ts');e.textContent=t;e.classList.add('on');clearTimeout(tmToast);tmToast=setTimeout(()=>e.classList.remove('on'),2800);}
 const ut=s=>{const p=n=>String(n|0).padStart(2,'0');return`${s/86400|0}d ${p(s%86400/3600)}:${p(s%3600/60)}:${p(s%60)}`;};
@@ -52,8 +52,15 @@ async function postForm(u,params){
   const body=new URLSearchParams();
   Object.keys(params).forEach(k=>{if(params[k]!=null)body.append(k,String(params[k]));});
   const r=await fetch(u,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()});
-  if(!r.ok)throw new Error('HTTP '+r.status);
-  return r.text();
+  const txt=await r.text();
+  if(!r.ok){
+    if(r.status===401)authPaused=true;
+    try{const j=JSON.parse(txt);if(j&&j.message)throw new Error(j.message);}catch(e){if(e&&!(e instanceof SyntaxError))throw e;}
+    const clean=txt.trim();
+    if(clean&&clean[0]!=='<'&&clean.length<=160)throw new Error(clean);
+    throw new Error('HTTP '+r.status);
+  }
+  return txt;
 }
 async function postCtl(params){
   const txt=await postForm('/cgi-bin/router_ctl.cgi',params);
@@ -129,7 +136,7 @@ function waitBusy(title,secs,newUrl,skipEarly){
 }
 
 async function applyGoForm(url,params,title,secs,newUrl){
-  try{showModal(title,'Submitting request...',5,'Sending to device...');await postForm(url,params);waitBusy(title,secs,newUrl);}
+  try{showModal(title,'Submitting request...',5,'Sending to device...');await postForm(url,params);S.dirty=false;waitBusy(title,secs,newUrl);}
   catch(err){hideModal();msg('Save failed: '+err.message);}
 }
 
@@ -143,8 +150,8 @@ function syncExtArrays(){
 }
 
 async function refreshAll(syncLists){
-  const tNow=Date.now(),reqs=[
-    getJ('/api/status.json').then(d=>{S.st=d;S.upSec=Number(d.uptime_sec)||0;}).catch(e=>{if(String(e.message)==='HTTP 401')authPaused=true;}),
+  const tNow=Date.now(),onAuth=e=>{if(String(e.message)==='HTTP 401')authPaused=true;},reqs=[
+    getJ('/api/status.json').then(d=>{S.st=d;S.upSec=Number(d.uptime_sec)||0;}).catch(onAuth),
     getJ('/api/wifi.json').then(d=>{
       S.wf=d;
       const e=d.eth0||{},w=d.wlan0||{};
@@ -160,12 +167,12 @@ async function refreshAll(syncLists){
         }
       }
       S.ioPrev={ts:tNow,erx:Number(e.rx_bytes)||0,etx:Number(e.tx_bytes)||0,wrx:Number(w.rx_bytes)||0,wtx:Number(w.tx_bytes)||0};
-    }).catch(()=>{}),
-    getJ('/api/config.json').then(d=>{S.cf=d;}).catch(()=>{}),
-    getJ('/api/clients.json').then(d=>{S.cl=d.clients||[];}).catch(()=>{}),
-    getJ('/api/state.json').then(d=>{if(d&&d.status==='success'){S.ex=d;if(d.remote)S.rm=d.remote;if(syncLists!==false){syncExtArrays();S.dirty=false;}}}).catch(()=>{})
+    }).catch(onAuth),
+    getJ('/api/config.json').then(d=>{S.cf=d;}).catch(onAuth),
+    getJ('/api/clients.json').then(d=>{S.cl=d.clients||[];}).catch(onAuth),
+    getJ('/api/state.json').then(d=>{if(d&&d.status==='success'){S.ex=d;if(d.remote)S.rm=d.remote;if(syncLists!==false){syncExtArrays();S.dirty=false;}}}).catch(onAuth)
   ];
-  if(P[T]&&P[T][2]==='wireless')reqs.push(getJ('/api/wmm.json').then(d=>{if(d&&d.ac)S.wm=d;}).catch(()=>{}));
+  if(P[T]&&P[T][2]==='wireless')reqs.push(getJ('/api/wmm.json').then(d=>{if(d&&d.ac)S.wm=d;}).catch(onAuth));
   await Promise.all(reqs);
   updateHeader();
 }
@@ -235,8 +242,8 @@ function pStatus(){
   const svcCard=kv('Services & Guards',[
     ['SSH / Telnet',`SSH:${rm.ssh?'On (22)':'Off'} | Tel:${rm.telnet?'On (23)':'Off'}`],
     ['DHCP / UPnP',`DHCPD:${dh.running?'On':'Off'} | UPnP:${rm.upnp?'On':'Off'}`],
-    ['QoS / VLANs',`QoS:${qos.enabled==='1'?(qos.down_kbps+'/'+qos.up_kbps+'k'):'WMM'} | VLANs:${(ex.vlans||[]).length}`],
-    ['NAT / SPI',rt.mode&&rt.mode!=='bridge'?`NAT:${rt.has_nat?'On':'No'} | SPI:${rt.spi==='1'?'On':'Off'} (${rt.conntrack_count||0} ct)`:'Bridge L2 Mode'],
+    ['QoS / VLANs',`QoS:${qos.enabled==='1'?(esc(qos.down_kbps)+'/'+esc(qos.up_kbps)+'k'):'WMM'} | VLANs:${(ex.vlans||[]).length}`],
+    ['NAT / SPI',rt.mode&&rt.mode!=='bridge'?`NAT:${rt.has_nat?'On':'No'} | SPI:${rt.spi==='1'?'On':'Off'} (${Number(rt.conntrack_count)||0} ct)`:'Bridge L2 Mode'],
     ['DDNS / Wdog',`DDNS:${dd.running?'On':'Off'} | Wdog:${wd.running?'On':'Off'}`],
     ['SSH-J / LEDs',`${sjStr} | LEDs:${sys.led_night==='1'?'Night':'Normal'} | ${cl.length} br`]
   ]);
@@ -295,7 +302,7 @@ function pQuick(){
       <label class="q-bm">Bridge IP Mode</label><select class="q-bm" name="ip_config_method" id="qipm" onchange="togQuick()">${opt([['1','Static IP'],['0','Automatic - DHCP Client']],cf.ip_config_method||'1')}</select>
       <label class="q-ip">LAN IPv4 (br0)</label><input class="q-ip" name="ip" value="${esc(cf.ip_lan||'192.168.1.1')}">
       <label class="q-ip">LAN Subnet Mask</label><input class="q-ip" name="subnet" value="${esc(cf.subnet_lan||'255.255.255.0')}">
-      <label class="q-gw">LAN Gateway</label><input class="q-gw" name="gw" value="${esc(cf.default_gw||'192.168.1.1')}">
+      <label class="q-gw">LAN Gateway</label><input class="q-gw" name="gw" value="${esc((cf.default_gw&&cf.default_gw!=='0.0.0.0')?cf.default_gw:'')}" placeholder="Optional">
       <label class="q-dh">DHCP Server</label><label class="c q-dh"><input type="checkbox" name="dhcpd"${(ex.dhcp&&ex.dhcp.enabled)==='1'?' checked':''}>Enable local udhcpd on br0 LAN</label>
     </div>
     <div class="z"><button class="t p">Apply Quick Setup</button></div>
@@ -322,7 +329,7 @@ async function saveQuick(e){
   const ssid=f.essid.value,sec=f.sec_mode.value,psk=f.psk.value;
   if(!ssid||ssid.length>32)return msg('SSID must be 1-32 chars');
   if(/["`$\\]/.test(ssid))return msg('SSID cannot contain ", `, $, or \\ in Quick Setup');
-  if(sec==='3'&&(psk.length<8||psk.length>64))return msg('Passphrase must be 8-64 chars');
+  if(sec==='3'&&!(psk.length>=8&&psk.length<=63)&&!/^[0-9A-Fa-f]{64}$/.test(psk))return msg('Passphrase must be 8-63 chars or 64 hex');
   if(ipm==='1'&&(!isIp(ip)||!isMask(sub)||(!isNat&&gw&&!isIp(gw))))return msg('Invalid LAN IP, Mask, or Gateway');
   if(isNat&&wp==='static'&&(!isIp(wip)||!isMask(wmk)||(wgw&&!isIp(wgw))))return msg('Invalid WAN Static IP/Mask/Gateway');
   const curNt=(S.cf.network_type==='0')?'0':'2';
@@ -335,6 +342,7 @@ async function saveQuick(e){
       sec_mode:sec,psk:sec==='3'?psk:'',ip_config_method:ipm,ip,subnet:sub,gw,enabled:(allowDhcp&&f.dhcpd?.checked)?'1':'0',
       wan_proto:wp,wan_ip:wip,wan_mask:wmk,wan_gw:wgw
     });
+    S.dirty=false;
     const newUrl=(ipm==='1'&&ip!==location.hostname)?`http://${ip}/index.html`:null;
     if(j.reboot){waitBusy('Rebooting into New Mode',42,newUrl);}
     else{waitBusy('Applying Quick Setup',12,newUrl,!newUrl);}
@@ -353,7 +361,7 @@ function pNetwork(){
     <label>Hostname</label><input name="hostName" id="nhost" maxlength="32" value="${esc(cf.hostname||'WAP610N')}" required>
     <label class="nst">Bridge IPv4</label><input class="nst" name="lanIP" id="nip" value="${esc(cf.ip_lan||'192.168.1.1')}">
     <label class="nst">Subnet Mask</label><input class="nst" name="lanSubnet" id="nmask" value="${esc(cf.subnet_lan||'255.255.255.0')}">
-    <label class="nst">Default Gateway</label><input class="nst" name="gateway" id="ngw" value="${esc(cf.default_gw||'192.168.1.1')}">
+    ${isNat?'':`<label class="nst">Default Gateway</label><input class="nst" name="gateway" id="ngw" value="${esc((cf.default_gw&&cf.default_gw!=='0.0.0.0')?cf.default_gw:'')}" placeholder="Optional">`}
     <label>Primary DNS</label><input name="priDns" id="nd1" value="${esc(cf.dns1||'1.1.1.1')}">
     <label>Secondary DNS</label><input name="secDns" id="nd2" value="${esc(cf.dns2||'8.8.8.8')}">
     <label>Language</label><select name="langSelection">${opt([['EN','English']],cf.language||'EN')}</select>
@@ -375,13 +383,13 @@ function pNetwork(){
 function togNet(v){document.querySelectorAll('#fnet .nst').forEach(el=>{el.style.display=(v==='1')?'':'none';});}
 function saveNet(e){
   e.preventDefault();
-  const f=e.target,rt=(S.ex&&S.ex.router)||{},isNat=(rt.mode==='router'||rt.mode==='wisp'),m=isNat?'1':f.ipConfigMethod.value,hn=f.hostName.value.trim(),ip=f.lanIP.value.trim(),mk=f.lanSubnet.value.trim(),gw=f.gateway.value.trim(),d1=f.priDns.value.trim(),d2=f.secDns.value.trim();
+  const f=e.target,rt=(S.ex&&S.ex.router)||{},isNat=(rt.mode==='router'||rt.mode==='wisp'),m=isNat?'1':f.ipConfigMethod.value,hn=f.hostName.value.trim(),ip=f.lanIP.value.trim(),mk=f.lanSubnet.value.trim(),gw=(!isNat&&f.gateway)?f.gateway.value.trim():'',d1=f.priDns.value.trim(),d2=f.secDns.value.trim();
   if(!/^[A-Za-z0-9-]{1,32}$/.test(hn))return msg('Hostname must be 1-32 letters, numbers, or hyphens');
-  if(m==='1'){if(!isIp(ip)||!isMask(mk))return msg('Invalid Bridge IPv4 or Mask');if(gw&&(!isIp(gw)||!sameSub(ip,gw,mk)))return msg('Gateway must match subnet');}
+  if(m==='1'){if(!isIp(ip)||!isMask(mk))return msg('Invalid Bridge IPv4 or Mask');if(!isNat&&gw&&(!isIp(gw)||!sameSub(ip,gw,mk)))return msg('Gateway must match subnet');}
   if((d1&&!isIp(d1))||(d2&&!isIp(d2)))return msg('Invalid DNS IP');
   const newUrl=(m==='1'&&ip!==location.hostname)?`http://${ip}/index.html`:null;
   const params={ipConfigMethod:m,hostName:hn,priDns:d1,secDns:d2,langSelection:f.langSelection.value};
-  if(m==='1'){params.lanIP=ip;params.lanSubnet=mk;params.gateway=gw;}
+  if(m==='1'){params.lanIP=ip;params.lanSubnet=mk;params.gateway=isNat?ip:gw;}
   applyGoForm('/goform/networkBasic',params,'Applying Network Settings',15,newUrl);
 }
 function delSl(i){S.slList.splice(i,1);S.dirty=true;updSlTable();}
@@ -419,8 +427,11 @@ function cwOpts(maxE){const r=[];for(let i=2;i<=maxE;i++)r.push([String(i),Strin
 function fillChannels(){
   const b=$('wband'),ch=$('wch'),ul=$('wul'),bw=$('wbw');
   if(!b||!ch)return;
-  const base=(b.value==='0')?CH5:CH2,cur=ch.value||ch.dataset.cur||'0';
+  const is5=(b.value==='0'),base=is5?CH5:CH2;
+  let cur=ch.dataset.cur!=null?ch.dataset.cur:(ch.value||'0');
   delete ch.dataset.cur;
+  const curN=Number(cur);
+  if(cur&&cur!=='0'&&((is5&&curN<=14)||(!is5&&curN>14)))cur='0';
   const list=(cur&&cur!=='0'&&!base.some(x=>x[0]===cur))?[...base,[cur,'Ch '+cur]]:base;
   ch.innerHTML=opt(list,cur);
   if(ul&&bw)ul.disabled=(bw.value!=='1');
@@ -438,7 +449,7 @@ function pWireless(){
   const liveCtry=cf.live_country||cf.country||'US';
   const countries=[['US','US'],['SG','SG'],['ID','ID'],['DE','DE (Europe)'],['GB','GB'],['IT','IT'],['NL','NL'],['JP','JP'],['CA','CA'],['AU','AU'],['CN','CN'],['TW','TW']];
   if(liveCtry&&!countries.some(x=>x[0]===liveCtry))countries.push([liveCtry,liveCtry]);
-  const chList=(band==='0')?CH5:CH2,ac=(S.wm&&S.wm.ac&&S.wm.ac.AC_BK)||{},wmmCur=(S.wm&&S.wm.current_wmm)?S.wm.current_wmm:'0',cws=cwOpts(10);
+  const chList=(band==='0')?CH5:CH2,wmmCur=(S.wm&&S.wm.current_wmm)?S.wm.current_wmm:'0',wmmKey=['AC_BK','AC_BE','AC_VI','AC_VO'][Number(wmmCur)||0]||'AC_BK',ac=(S.wm&&S.wm.ac&&S.wm.ac[wmmKey])||{},cws=cwOpts(10);
   const aclRows=aclRowsHtml();
   const clOpts=S.cl.map(c=>`<option value="${esc(c.mac)}">${esc(c.mac)} (${esc(c.ip||c.iface)})</option>`).join('');
   return `<div class="p"><h2>Radio &amp; Wireless Security</h2><form id="fwl" onsubmit="saveWireless(event)"><div class="f">
@@ -508,12 +519,16 @@ function saveWireless(e){
   else if(sm==='4'&&!isIp(f.WPARadiusIP.value.trim()))return msg('Invalid RADIUS IP');
   const params={
     nowMode:cf.network_type==='0'?'stationMode':'apMode',submit_ESSID:ssid,frequencyBand:f.frequencyBand.value,country:f.country.value,
-    channel:f.channel.value,channelBounding:f.channelBounding.value,upperLower:f.upperLower.value,securityMode:sm,
-    WPAPersonalMode:f.WPAPersonalMode.value,WPAPersonalEncryption:f.WPAPersonalEncryption.value,WPAPSK:f.WPAPSK.value,
-    WEPKeyLength:f.WEPKeyLength.value,WEPAuth:f.WEPAuth.value,defaultWEPKey:f.defaultWEPKey.value,WEPKey0:k0,
-    WPAEnterpriseMode:f.WPAEnterpriseMode.value,WPAEnterpriseEncryption:f.WPAEnterpriseEncryption.value,
-    WPARadiusIP:f.WPARadiusIP.value.trim(),WPARadiusPort:f.WPARadiusPort.value,WPARadiusKey:f.WPARadiusKey.value,RadiusReKeyInterval:f.RadiusReKeyInterval.value
+    channel:f.channel.value,channelBounding:f.channelBounding.value,upperLower:f.upperLower.value,securityMode:sm
   };
+  if(sm==='3'){
+    params.WPAPersonalMode=f.WPAPersonalMode.value;params.WPAPersonalEncryption=f.WPAPersonalEncryption.value;params.WPAPSK=f.WPAPSK.value;
+  }else if(sm==='2'){
+    params.WEPKeyLength=f.WEPKeyLength.value;params.WEPAuth=f.WEPAuth.value;params.defaultWEPKey=f.defaultWEPKey.value;params.WEPKey0=k0;
+  }else if(sm==='4'){
+    params.WPAEnterpriseMode=f.WPAEnterpriseMode.value;params.WPAEnterpriseEncryption=f.WPAEnterpriseEncryption.value;
+    params.WPARadiusIP=f.WPARadiusIP.value.trim();params.WPARadiusPort=f.WPARadiusPort.value;params.WPARadiusKey=f.WPARadiusKey.value;params.RadiusReKeyInterval=f.RadiusReKeyInterval.value;
+  }
   if(f.BSSID&&f.BSSID.value.trim()){if(!isMac(f.BSSID.value.trim()))return msg('Invalid BSSID');params.BSSID=f.BSSID.value.trim();}
   applyGoForm('/goform/wirelessBasic',params,'Applying Wireless Settings',15);
 }
@@ -530,7 +545,7 @@ async function saveRf(e){
   try{
     msg('Applying RF driver tuning...');
     await postCtl({action:'wlan_rf',max_conn:f.max_conn.value,beacon:f.beacon.value,dtim:f.dtim.value,rts:f.rts.value,sta_ka_to:f.sta_ka_to.value,short_preamble:f.short_preamble.checked?'1':'0',short_slot:f.short_slot.checked?'1':'0',stbc:f.stbc.checked?'1':'0',short_gi:f.short_gi.checked?'1':'0'});
-    await refreshAll(false);msg('RF parameters applied live');
+    S.dirty=false;await refreshAll(false);msg('RF parameters applied live');
   }catch(err){msg(err.message);}
 }
 function delAcl(i){S.aclList.splice(i,1);S.dirty=true;updAclTable();}
@@ -574,22 +589,31 @@ function saveWmm(e){
 }
 async function startWps(mode){
   if(modalTimer){clearInterval(modalTimer);modalTimer=null;}
+  const isSta=(S.cf.network_type==='0');
+  const params={networkType:isSta?'STA':'AP',nowMode:mode};
+  if(!isSta&&mode==='getPin'){
+    const pin=prompt('Enter 8-digit WPS PIN from client device:');
+    if(pin===null)return;
+    const cleanPin=pin.replace(/[\s-]/g,'');
+    if(!/^\d{8}$/.test(cleanPin))return msg('WPS PIN must be exactly 8 digits');
+    params.clientPin=cleanPin;
+  }
   try{
     showModal('Wi-Fi Protected Setup','Starting WPS ('+mode+')...',5,'Press WPS button on peer device...',true);
-    wpsAbort=async()=>{hideModal();fetch('/goform/cleanWPSTemp',{method:'POST',credentials:'same-origin'}).catch(()=>{});msg('WPS cancelled');};
-    const sr=await fetch('/goform/startWPS?networkType=STA&nowMode='+encodeURIComponent(mode),{credentials:'same-origin'});
-    if(!sr.ok)throw new Error('HTTP '+sr.status);
-    let ticks=0;
+    wpsAbort=async()=>{hideModal();postForm('/goform/cleanWPSFailTemp',{}).catch(()=>{});msg('WPS cancelled');};
+    await postForm('/goform/startWPS',params);
+    let ticks=0,inFlight=false;
     modalTimer=setInterval(async()=>{
-      ticks++;
+      if(inFlight)return;
+      inFlight=true;ticks++;
       try{
         const txt=await getT('/goform/getCurrentWPSStatus'),st=(txt.split(',')[0]||'').trim();
-        if(st==='99'){hideModal();fetch('/goform/cleanWPSTemp',{method:'POST',credentials:'same-origin'}).catch(()=>{});msg('WPS Connected!');refreshAll().then(ren);return;}
-        if(['10','11','12','13'].includes(st)){hideModal();fetch('/goform/cleanWPSFailTemp',{method:'POST',credentials:'same-origin'}).catch(()=>{});msg('WPS failed (code '+st+')');return;}
+        if(st==='99'){hideModal();postForm('/goform/cleanWPSTemp',{}).catch(()=>{});msg('WPS Connected!');refreshAll().then(ren);return;}
+        if(['10','11','12','13'].includes(st)){hideModal();postForm('/goform/cleanWPSFailTemp',{}).catch(()=>{});msg('WPS failed (code '+st+')');return;}
         const label=st==='1'?'Searching for peer...':st==='2'?'Registering credentials...':st==='3'?'Connecting...':'Waiting for peer WPS...';
         showModal('Wi-Fi Protected Setup',label,Math.min(95,ticks*2),'Press Cancel to abort',true);
-      }catch{}
-      if(ticks>=60){hideModal();msg('WPS timed out');}
+      }catch{}finally{inFlight=false;}
+      if(ticks>=60){hideModal();postForm('/goform/cleanWPSFailTemp',{}).catch(()=>{});msg('WPS timed out');}
     },2000);
   }catch(err){hideModal();msg('WPS error: '+err.message);}
 }
@@ -606,9 +630,9 @@ async function runSurvey(){
     const html=await postForm('/goform/updateSiteSurvey',{req:'scan'});
     const doc=new DOMParser().parseFromString(html,'text/html'),cntEl=doc.getElementById('arrayCount'),cnt=cntEl?(parseInt(cntEl.value,10)||0):64,list=[];
     for(let i=0;i<cnt;i++){
-      const eEl=doc.getElementById('ESSID_'+i),bEl=doc.getElementById('BSSID_'+i),cEl=doc.getElementById('channel_'+i),tEl=doc.getElementById('encryType_'+i);
+      const eEl=doc.getElementById('ESSID_'+i),bEl=doc.getElementById('BSSID_'+i),cEl=doc.getElementById('channel_'+i),tEl=doc.getElementById('encryType_'+i),sEl=doc.getElementById('singalLevel_'+i)||doc.getElementById('signalLevel_'+i);
       if(!eEl&&!bEl)continue;
-      const tr=eEl?eEl.closest('tr'):null,tds=tr?tr.querySelectorAll('td'):[],sig=tds.length>=5?tds[tds.length-2].textContent.trim():'';
+      const sig=sEl?sEl.textContent.trim():'';
       list.push({ssid:(eEl?eEl.textContent.replace(/[\r\n]/g,''):''),bssid:bEl?bEl.value.trim():'',ch:cEl?cEl.value.trim():'',sig:sig||'-',enc:tEl?tEl.value.trim():'Disabled'});
     }
     S.aps=list;S.selAp=list.length?0:-1;ren();msg(`Found ${list.length} networks`);
@@ -641,9 +665,10 @@ function pRouting(){
   const rtRows=rtRowsHtml();
   const vlRows=vlRowsHtml();
   const ddProv=dd.provider||'noip';
+  const rtIfOpts=[['br0','br0'],['eth0','eth0'],['wlan0','wlan0'],...S.vlList.map(v=>['eth0.'+v.vid,'eth0.'+v.vid])];
   return `<div class="p"><h2>Static Routes (<span id="rt_cnt">${S.rtList.length}</span>/16)<span class="sub">Auto-enables ip_forward when active</span></h2><form onsubmit="saveRoutes(event)">
     <table><thead><tr><th>Destination</th><th>Netmask</th><th>Gateway</th><th>Iface</th><th>Metric</th><th></th></tr></thead><tbody id="rt_tb">${rtRows}</tbody></table>
-    <div class="r" style="margin-top:6px"><input id="rt_dst" placeholder="10.0.0.0"><input id="rt_msk" placeholder="255.255.255.0"><input id="rt_gw" placeholder="192.168.1.254"><select id="rt_if">${opt([['br0','br0'],['eth0','eth0'],['wlan0','wlan0']],'br0')}</select><input id="rt_met" type="number" min="0" max="9999" value="0" style="max-width:65px"><button type="button" class="t" onclick="addRoute()">+ Add</button></div>
+    <div class="r" style="margin-top:6px"><input id="rt_dst" placeholder="10.0.0.0"><input id="rt_msk" placeholder="255.255.255.0"><input id="rt_gw" placeholder="192.168.1.254"><select id="rt_if">${opt(rtIfOpts,'br0')}</select><input id="rt_met" type="number" min="0" max="9999" value="0" style="max-width:65px"><button type="button" class="t" onclick="addRoute()">+ Add</button></div>
     <div class="z"><button class="t p">Save &amp; Apply Routes</button></div></form></div>
 
   <div class="p"><h2>802.1Q VLAN Tagging (eth0)<span class="u${sys.has_vlan_mod?'':' w'}">${sys.has_vlan_mod?'8021q.ko Ready':'Module Missing'}</span></h2><form onsubmit="saveVlans(event)">
@@ -707,7 +732,7 @@ async function saveVlans(e){
 }
 async function saveQos(e){
   e.preventDefault();const f=e.target;
-  try{msg('Configuring tc shaper...');await postCtl({action:'qos',enabled:f.enabled.checked?'1':'0',down_kbps:f.down_kbps.value||'0',up_kbps:f.up_kbps.value||'0'});await refreshAll(true);ren();msg('QoS updated');}
+  try{msg('Configuring tc shaper...');await postCtl({action:'qos',enabled:f.enabled.checked?'1':'0',down_kbps:f.down_kbps.value||'0',up_kbps:f.up_kbps.value||'0'});S.dirty=false;await refreshAll(true);ren();msg('QoS updated');}
   catch(err){msg(err.message);}
 }
 async function saveDdns(e,now){
@@ -715,7 +740,7 @@ async function saveDdns(e,now){
   try{
     msg(now?'Running DDNS update...':'Saving DDNS...');
     const j=await postCtl({action:'ddns',enabled:$('dd_en').checked?'1':'0',provider:$('dd_pv').value,hostname:$('dd_hn').value.trim(),username:$('dd_un').value.trim(),password:$('dd_pw').value,token:$('dd_tk').value.trim(),custom_url:$('dd_cu').value.trim(),interval:$('dd_iv').value||'600',test_now:now?'1':'0'});
-    await refreshAll(true);ren();msg(now?('DDNS: '+(j.ddns_status||'done')):'DDNS saved');
+    S.dirty=false;await refreshAll(true);ren();msg(now?('DDNS: '+(j.ddns_status||'done')):'DDNS saved');
   }catch(err){msg(err.message);}
 }
 
@@ -724,7 +749,7 @@ function updPfTable(){if($('pf_tb'))$('pf_tb').innerHTML=pfRowsHtml();if($('pf_c
 function pFirewall(){
   const rt=(S.ex&&S.ex.router)||{};
   const pfRows=pfRowsHtml();
-  return `<div class="p"><h2>Router Mode &amp; WAN Uplink<span class="u${rt.has_nat?'':' w'}">${rt.has_nat?('NAT Active ('+(rt.conntrack_count||0)+' ct)'):(rt.mode==='bridge'||!rt.mode?'Bridge Mode':'Kernel NAT Inactive')}</span></h2><form onsubmit="saveRouterMode(event)"><div class="f">
+  return `<div class="p"><h2>Router Mode &amp; WAN Uplink<span class="u${rt.has_nat?'':' w'}">${rt.has_nat?('NAT Active ('+(Number(rt.conntrack_count)||0)+' ct)'):(rt.mode==='bridge'||!rt.mode?'Bridge Mode':'Kernel NAT Inactive')}</span></h2><form onsubmit="saveRouterMode(event)"><div class="f">
     <label>Router Architecture</label><select name="mode" id="frmode" onchange="togFw()">${opt([['bridge','Bridge / AP-STA (Stock L2)'],['router','Wireless Router (eth0 WAN -> wlan0 LAN NAT)'],['wisp','WISP Client Router (wlan0 WAN -> eth0 LAN NAT)']],rt.mode||'bridge')}</select>
     <label class="fw-w">WAN Protocol</label><select class="fw-w" name="wan_proto" id="fwproto" onchange="togFw()">${opt([['dhcp','Automatic - DHCP Client'],['static','Static IPv4']],rt.wan_proto||'dhcp')}</select>
     <label class="fw-ws">WAN IPv4</label><input class="fw-ws" name="wan_ip" value="${esc(rt.wan_ip||'')}" placeholder="e.g. 192.168.100.2">
@@ -735,7 +760,7 @@ function pFirewall(){
     ${rt.mode&&rt.mode!=='bridge'?`<label>Live WAN Status</label><div class="r"><code class="m">${esc((rt.live_wan_ip||'Pending')+' GW:'+(rt.live_wan_gw||'-'))}</code>${rt.wan_proto!=='static'?`<button type="button" class="t s" onclick="wanAct('renew')">Renew</button><button type="button" class="t s" onclick="wanAct('release')">Release</button>`:''}</div>`:''}
   </div><div class="z"><button class="t p">Apply Router &amp; WAN Mode</button></div></form></div>
 
-  <div class="p"><h2>SPI Firewall, DMZ &amp; Port Forwarding (<span id="pf_cnt">${S.pfList.length}</span>/32)<span class="sub">${rt.mode==='bridge'||!rt.mode?'Rules activate in Router or WISP mode':'Active on '+(rt.wan_if||'WAN')}</span></h2><form onsubmit="saveFirewall(event)"><div class="f">
+  <div class="p"><h2>SPI Firewall, DMZ &amp; Port Forwarding (<span id="pf_cnt">${S.pfList.length}</span>/32)<span class="sub">${rt.mode==='bridge'||!rt.mode?'Rules activate in Router or WISP mode':'Active on '+esc(rt.wan_if||'WAN')}</span></h2><form onsubmit="saveFirewall(event)"><div class="f">
     <label>SPI &amp; TCPMSS</label><div class="r"><label class="c"><input type="checkbox" name="spi"${rt.spi!=='0'?' checked':''}>Enable SPI Firewall</label><label class="c"><input type="checkbox" name="tcpmss"${rt.tcpmss!=='0'?' checked':''}>TCPMSS PMTU Clamp</label></div>
     <label>WAN Inbound Access</label><div class="r"><label class="c"><input type="checkbox" name="wan_ping"${rt.wan_ping==='1'?' checked':''}>Allow WAN Ping</label><label class="c"><input type="checkbox" name="wan_mgmt"${rt.wan_mgmt==='1'?' checked':''}>Allow WAN WebUI (80)</label><label class="c"><input type="checkbox" name="wan_ssh"${rt.wan_ssh==='1'?' checked':''}>Allow WAN SSH (22)</label></div>
     <label>DMZ Host IPv4</label><input name="dmz_ip" value="${esc(rt.dmz_ip||'')}" placeholder="Optional LAN IPv4 (blank = off)">
@@ -761,6 +786,7 @@ async function saveRouterMode(e){
   try{
     showModal('Router & WAN Mode','Applying network topology...',20,'Please wait...');
     const j=await postCtl({action:'router_mode',mode:m,wan_proto:wp,wan_ip:wip,wan_mask:wmk,wan_gw:wgw,wan_dns1:wd1,wan_dns2:wd2,wan_mtu:mtu});
+    S.dirty=false;
     if(j.reboot){waitBusy('Rebooting into '+m.toUpperCase()+' Mode',42);}
     else{
       hideModal();await refreshAll(true);ren();msg('Router mode applied');
@@ -876,7 +902,7 @@ async function copyTxt(s){
 function updSjCmd(){const u=($('rsju')?.value||'').trim()||'<username>',d=($('rsjd')?.value||'').trim()||'wap610n';if($('sjcmd'))$('sjcmd').textContent=`ssh -J ${u}@ssh-j.com root@${d}`;}
 function saveAdmin(e){
   e.preventDefault();const f=e.target,p1=f.p1.value,p2=f.p2.value,to=Number(f.timeOut.value);
-  if(p1!==p2)return msg('Passwords do not match');if(p1.length>64)return msg('Password max 64 chars');if(isNaN(to)||to<60||to>3600)return msg('Timeout 60-3600s');
+  if(p1!==p2)return msg('Passwords do not match');if(p1.length>64)return msg('Password max 64 chars');if(p1&&/[:\r\n\x00-\x1f\x7f]/.test(p1))return msg('Password cannot contain ":" or control characters');if(isNaN(to)||to<60||to>3600)return msg('Timeout 60-3600s');
   const params={rebootTag:'false',timeOut:String(to),wirelessMgmt:f.wirelessMgmt.checked?'1':'0'};if(p1)params.submit_admPassword=p1;
   applyGoForm('/goform/management',params,'Applying Admin Settings',12);
 }
@@ -887,8 +913,9 @@ async function saveRemote(e){
   if(sshj==='1'&&!sju)return msg('SSH-J username required');if(sju&&!isIdent(sju))return msg('Invalid SSH-J username');if(!isIdent(sjd))return msg('Invalid device name');if(sshj==='1'&&ssh==='0')return msg('Enable SSH for SSH-J');
   try{
     msg('Applying remote services...');
-    const j=JSON.parse(await postForm('/cgi-bin/remote_access.cgi',{ssh,telnet:tel,upnp,sshj,sshj_user:sju,sshj_host:sjd}));
-    if(j.status==='success'){S.rm=j;ren();msg('Remote services updated');setTimeout(()=>getJ('/api/state.json').then(d=>{if(d&&d.remote){S.rm=d.remote;const ae=document.activeElement;const busyEdit=ae&&$('mn')?.contains(ae)&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName);if(P[T][2]==='system'&&!busyEdit)ren();}}).catch(()=>{}),2500);}
+    const txt=await postForm('/cgi-bin/remote_access.cgi',{ssh,telnet:tel,upnp,sshj,sshj_user:sju,sshj_host:sjd});
+    let j;try{j=JSON.parse(txt);}catch{throw new Error(txt||'Invalid JSON response');}
+    if(j.status==='success'){S.dirty=false;S.rm=j;ren();msg('Remote services updated');setTimeout(()=>getJ('/api/state.json').then(d=>{if(d&&d.remote){S.rm=d.remote;if(P[T][2]==='system'&&!isBusyEdit()&&!S.dirty)ren();}}).catch(()=>{}),2500);}
     else{msg(j.message||'Failed');}
   }catch(err){msg('Remote access error: '+err.message);}
 }
@@ -897,31 +924,32 @@ async function doTimeSync(){
   catch(err){msg(err.message);}
 }
 async function saveTz(){
-  try{const j=await postCtl({action:'tz',tz:$('tztxt').value.trim()});if($('sysnow'))$('sysnow').textContent=j.now||'-';await refreshAll(false);msg('Timezone saved');}
+  try{const j=await postCtl({action:'tz',tz:$('tztxt').value.trim()});if($('sysnow'))$('sysnow').textContent=j.now||'-';S.dirty=false;await refreshAll(false);msg('Timezone saved');}
   catch(err){msg(err.message);}
 }
 async function saveLed(){
-  try{await postCtl({action:'led',night:$('ledn').checked?'1':'0'});await refreshAll(false);msg('LED mode updated');}
-  catch(err){msg(err.message);}
+  const cb=$('ledn');
+  try{await postCtl({action:'led',night:cb.checked?'1':'0'});S.dirty=false;await refreshAll(false);msg('LED mode updated');}
+  catch(err){if(cb)cb.checked=!cb.checked;msg(err.message);}
 }
 async function saveLoop(){
-  const op=(S.ex&&S.ex.opmode)||{};
-  try{await postCtl({action:'opmode',network_type:op.network_type||'2',bridge_mode:op.bridge_mode||'4',mac_cloning_addr:op.mac_cloning_addr||'0',loop_breaking:$('loopb').checked?'1':'0',reboot:'0'});await refreshAll(false);msg('Loop breaking saved');}
-  catch(err){msg(err.message);}
+  const op=(S.ex&&S.ex.opmode)||{},cb=$('loopb');
+  try{await postCtl({action:'opmode',network_type:op.network_type||'2',bridge_mode:op.bridge_mode||'4',mac_cloning_addr:op.mac_cloning_addr||'0',loop_breaking:cb.checked?'1':'0',reboot:'0'});S.dirty=false;await refreshAll(false);msg('Loop breaking saved');}
+  catch(err){if(cb)cb.checked=!cb.checked;msg(err.message);}
 }
 async function saveWatchdog(e){
   e.preventDefault();const f=e.target;
-  try{await postCtl({action:'watchdog',enabled:f.enabled.checked?'1':'0',target:f.target.value.trim(),interval:f.interval.value,max_fail:f.max_fail.value,action_mode:f.action_mode.value});await refreshAll(true);ren();msg('Watchdog updated');}
+  try{await postCtl({action:'watchdog',enabled:f.enabled.checked?'1':'0',target:f.target.value.trim(),interval:f.interval.value,max_fail:f.max_fail.value,action_mode:f.action_mode.value});S.dirty=false;await refreshAll(true);ren();msg('Watchdog updated');}
   catch(err){msg(err.message);}
 }
 async function saveSshKeys(e){
   e.preventDefault();
-  try{await postCtl({action:'ssh_keys',ssh_keys:$('sshkeys').value});await refreshAll(false);msg('Authorized keys saved');}
+  try{await postCtl({action:'ssh_keys',ssh_keys:$('sshkeys').value});S.dirty=false;await refreshAll(false);msg('Authorized keys saved');}
   catch(err){msg(err.message);}
 }
 async function saveRcLocal(e){
   e.preventDefault();
-  try{await postCtl({action:'rc_local',rc_local:$('rclocal').value});await refreshAll(false);msg('Startup script saved');}
+  try{await postCtl({action:'rc_local',rc_local:$('rclocal').value});S.dirty=false;await refreshAll(false);msg('Startup script saved');}
   catch(err){msg(err.message);}
 }
 
@@ -932,13 +960,14 @@ function dlConfig(){
 }
 function restoreCfg(){
   const f=$('cfgf')?.files?.[0];if(!f)return msg('Select config file first');
-  const fd=new FormData();fd.append('uploadSizeLimit','10');fd.append('configurationfile','1');fd.append('binary',f);
+  if(f.size===0||f.size>65536)return msg('Config file must be 1 B .. 64 KB');
+  const fd=new FormData();fd.append('uploadSizeLimit','64');fd.append('configurationfile','1');fd.append('binary',f);
   const xhr=new XMLHttpRequest();xhr.open('POST','/goform/upldForm',true);
   xhr.upload.onprogress=e=>{if(e.lengthComputable)showModal('Restoring Configuration','Uploading '+f.name+'...',Math.round(e.loaded*100/e.total));};
   xhr.onload=()=>{
     if(xhr.status>=200&&xhr.status<400){
       const rt=xhr.responseText||'';
-      const em=/error=([^"'&\s<]+)/i.exec(rt);
+      const em=/error=([^"'&\r\n<]+)/i.exec(rt);
       if(em||rt.indexOf('reboot_page.asp')===-1){
         hideModal();
         let errMsg='Invalid or rejected configuration file';
@@ -946,6 +975,7 @@ function restoreCfg(){
         msg('Restore failed: '+errMsg);
         return;
       }
+      S.dirty=false;
       waitBusy('Restoring Configuration',42,null);
     }else{hideModal();msg('Restore upload failed (HTTP '+xhr.status+')');}
   };
@@ -954,6 +984,7 @@ function restoreCfg(){
 }
 function flashFw(){
   const f=$('fwf')?.files?.[0];if(!f)return msg('Select .bin or bootpImage file');
+  if(f.size===0||f.size>3801088)return msg('Firmware image must be 1 B .. 3,801,088 B (3.625 MB max)');
   if(modalTimer){clearInterval(modalTimer);modalTimer=null;}
   const fd=new FormData();fd.append('page_name','admin/upgrade.asp');fd.append('uploadSizeLimit','10000');
   fd.append('remote_filename','/dev/mtdblock2');fd.append('validate_file_name','bootpImage');fd.append('binary',f);
@@ -963,7 +994,7 @@ function flashFw(){
   xhr.onload=()=>{
     if(xhr.status<200||xhr.status>=400){hideModal();msg('Firmware upload failed (HTTP '+xhr.status+')');return;}
     const rt=xhr.responseText||'';
-    const em=/error=([^"'&\n<]+)/i.exec(rt);
+    const em=/error=([^"'&\r\n<]+)/i.exec(rt);
     if(em){
       hideModal();
       let errMsg='Image rejected';
@@ -971,11 +1002,23 @@ function flashFw(){
       msg('Firmware upgrade failed: '+errMsg);
       return;
     }
-    let waitTicks=0;
+    S.dirty=false;
+    let waitTicks=0,errTicks=0,inFlight=false;
     modalTimer=setInterval(async()=>{
+      if(inFlight)return;
+      inFlight=true;
       try{
         const r=await fetch('/goform/updateBurnProgress',{method:'POST',credentials:'same-origin',body:'poll'});
+        if(!r.ok){
+          if(++errTicks>=10){hideModal();msg('Firmware status error (HTTP '+r.status+')');}
+          return;
+        }
         const parts=(await r.text()).trim().split(','),st=Number(parts[0]),pr=Number(parts[1]);
+        if(isNaN(st)||isNaN(pr)){
+          if(++errTicks>=10){hideModal();msg('Invalid firmware status response');}
+          return;
+        }
+        errTicks=0;
         if(pr===-1||st===2){hideModal();msg('Invalid image or flash write failed!');return;}
         if((st===0||st===3)&&waitTicks++<90)return;
         if(waitTicks>=90){hideModal();msg('Firmware flash timed out');return;}
@@ -986,7 +1029,9 @@ function flashFw(){
           showModal('Firmware Complete','Rebooting WAP610N...',100,'Reconnecting in 45s...');
           modalTimer=setInterval(()=>{sec--;showModal('Rebooting Device',`Reconnecting in ${sec}s...`,100-Math.round(sec/45*100),'Wait for AP to boot');if(sec<=0){clearInterval(modalTimer);modalTimer=null;location.href='/index.html';}},1000);
         }
-      }catch{}
+      }catch{
+        if(++errTicks>=20){hideModal();msg('Lost connection during firmware flash');}
+      }finally{inFlight=false;}
     },1500);
   };
   showModal('Firmware Upgrade','Uploading '+f.name+'...',2,'Do NOT power off device');xhr.send(fd);
@@ -1018,6 +1063,12 @@ function setTab(idx){
     }
   });
 }
+['input','change'].forEach(ev=>$('mn').addEventListener(ev,e=>{
+  const t=e.target;
+  if(!t||!/INPUT|TEXTAREA|SELECT/.test(t.tagName))return;
+  if(['dgtool','logtype','wmmac','tzsel','acl_pick'].includes(t.id))return;
+  S.dirty=true;
+}));
 window.addEventListener('hashchange',()=>setTab(tabFromHash()));
 ['mousemove','keydown','click','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{lastAct=Date.now();authPaused=false;},{passive:true}));
 function ren(){
@@ -1032,17 +1083,19 @@ document.cookie='ui=modern; path=/';
 refreshAll(true).then(()=>{ren();if(P[T][2]==='diagnostics'&&S.logOut.indexOf('Click Refresh')===0)loadSysLog();});
 setInterval(()=>{S.upSec++;const e=$('ut');if(e)e.textContent=ut(S.upSec);},1000);
 setInterval(async()=>{
-  if(!$('md').hidden||authPaused)return;
+  if(pollBusy||!$('md').hidden||authPaused)return;
   const toSec=Number(S.cf.auth_timeout)||0;
   if(toSec>0&&(Date.now()-lastAct)>=toSec*1000)return;
-  pollTick++;
+  pollBusy=true;pollTick++;
   const tab=P[T][2];
-  if(tab==='status'){await refreshAll(true);ren();}
-  else if(pollTick%2===0&&!isBusyEdit()&&!S.dirty&&['system','firewall','routing','network','wireless'].includes(tab)){
-    await refreshAll(true);
-    if(P[T][2]===tab&&!isBusyEdit()&&!S.dirty)ren();
-  }else{
-    getJ('/api/status.json').then(d=>{S.st=d;S.upSec=Number(d.uptime_sec)||S.upSec;updateHeader();}).catch(e=>{if(String(e.message)==='HTTP 401')authPaused=true;});
-  }
+  try{
+    if(tab==='status'){await refreshAll(true);if(P[T][2]==='status')ren();}
+    else if(pollTick%2===0&&!isBusyEdit()&&!S.dirty&&['system','firewall','routing','network','wireless'].includes(tab)){
+      await refreshAll(true);
+      if(P[T][2]===tab&&!isBusyEdit()&&!S.dirty)ren();
+    }else{
+      await getJ('/api/status.json').then(d=>{S.st=d;S.upSec=Number(d.uptime_sec)||S.upSec;updateHeader();}).catch(e=>{if(String(e.message)==='HTTP 401')authPaused=true;});
+    }
+  }finally{pollBusy=false;}
 },6000);
 </script></body></html>

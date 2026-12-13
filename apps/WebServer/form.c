@@ -29,6 +29,64 @@ static sym_fd_t	formSymtab = -1;			/* Symbol table for form handlers */
 
 /************************************* Code ***********************************/
 /*
+ *	Enforce Same-Origin (Origin/Referer vs Host) on state-changing POST requests
+ *	to defend /goform handlers against cross-origin CSRF while permitting
+ *	non-browser clients without Origin/Referer and legitimate WebUI forms/XHR.
+ */
+int websCheckSameOrigin(webs_t wp)
+{
+	char_t *host;
+	char_t *src;
+	const char *p;
+	const char *end;
+	size_t hostLen;
+	size_t srcLen;
+
+	if (wp == NULL || (wp->flags & WEBS_POST_REQUEST) == 0) {
+		return 1;
+	}
+	host = websGetVar(wp, T("HTTP_HOST"), T(""));
+	if (host == NULL || *host == '\0') {
+		return 1;
+	}
+	src = websGetVar(wp, T("HTTP_ORIGIN"), T(""));
+	if (src == NULL || *src == '\0') {
+		src = websGetVar(wp, T("HTTP_REFERER"), T(""));
+	}
+	if (src == NULL || *src == '\0') {
+		return 1;
+	}
+	if (gstrcmp(src, T("null")) == 0) {
+		return 0;
+	}
+	p = (const char *)src;
+	if (strncasecmp(p, "http://", 7) == 0) {
+		p += 7;
+	} else if (strncasecmp(p, "https://", 8) == 0) {
+		p += 8;
+	} else {
+		return 0;
+	}
+	end = p;
+	while (*end != '\0' && *end != '/' && *end != '?' && *end != '#') {
+		end++;
+	}
+	srcLen = (size_t)(end - p);
+	hostLen = strlen((const char *)host);
+	if (srcLen > 3 && strncmp(p + srcLen - 3, ":80", 3) == 0) {
+		srcLen -= 3;
+	}
+	if (hostLen > 3 && strncmp((const char *)host + hostLen - 3, ":80", 3) == 0) {
+		hostLen -= 3;
+	}
+	if (srcLen == 0 || srcLen != hostLen ||
+	    strncasecmp(p, (const char *)host, srcLen) != 0) {
+		return 0;
+	}
+	return 1;
+}
+
+/*
  *	Process a form request. Returns 1 always to indicate it handled the URL
  */
 
@@ -45,6 +103,11 @@ int websFormHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 	a_assert(path && *path == '/');
 
 	websStats.formHits++;
+
+	if (!websCheckSameOrigin(wp)) {
+		websError(wp, 403, T("Forbidden: Cross-origin request rejected"));
+		return 1;
+	}
 
 /*
  *	Extract the form name

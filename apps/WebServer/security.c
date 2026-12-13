@@ -46,6 +46,21 @@
 
 static char_t	websPassword[WEBS_MAX_PASS];	/* Access password (decoded) */
 
+static long secReadMonotonicSec(void)
+{
+	FILE *fp;
+	long up = 0;
+
+	fp = fopen("/proc/uptime", "r");
+	if (fp != NULL) {
+		if (fscanf(fp, "%ld", &up) != 1) {
+			up = 0;
+		}
+		fclose(fp);
+	}
+	return (up > 0) ? up : (long)time(NULL);
+}
+
 static int readSysConfAdminPass(char_t *out, size_t outSize)
 {
 	static const char * const paths[2] = { "/tmp/sys.conf", "/mnt/jffs2/sys.conf" };
@@ -230,6 +245,10 @@ int IPtoMAC(const char* ip, char* mac, unsigned int mac_len)
 	memset(tmp2, 0, sizeof(tmp2));
 	memset(macaddr, 0, sizeof(macaddr));
 
+	if (ip == NULL || mac == NULL || mac_len == 0) {
+		return -1;
+	}
+
 	tmpFile = fopen ("/proc/net/arp","rt");
 
 	if (tmpFile)
@@ -308,8 +327,8 @@ int websSecurityHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 	char_t			MTAuthTimeout[MT_MAX_PARAM_VALUE_LENGTH];
 	char_t			MTPasswordOpen[MT_MAX_PARAM_VALUE_LENGTH];
 	char_t			wirelessMgmtDisabled[16];
-	static time_t   lastAuth = 0;
-	time_t			now = 0;
+	static long     lastAuth = 0;
+	long			now = 0;
 	int				AuthTimeout = 0;
 
 	a_assert(websValid(wp));
@@ -366,12 +385,13 @@ int websSecurityHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 	flags = websGetRequestFlags(wp);
 
 	/*
-		Check Authentication Timeout. If timed out from last activity, re-ask for authentication information.
+		Check Authentication Timeout using monotonic uptime so timesync.sh
+		wall-clock jumps (1970 -> current year) never spuriously log out users.
 	*/
 	if (AuthTimeout > 0)
 	{
-		time(&now);
-		if (lastAuth != 0 && now > lastAuth + AuthTimeout)
+		now = secReadMonotonicSec();
+		if (lastAuth != 0 && (now < lastAuth || (now - lastAuth) > (long)AuthTimeout))
 		{
 			lastAuth = 0;
 			userid = "";
@@ -453,7 +473,7 @@ int websSecurityHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 				websStats.access++;
 				websError(wp, 401, T("Access Denied\nInvalid Digest Auth"));
 				nRet = 1;
-			} else if (AuthTimeout > 0 && lastAuth != 0 && now > lastAuth + AuthTimeout) {
+			} else if (AuthTimeout > 0 && lastAuth != 0 && (now < lastAuth || (now - lastAuth) > (long)AuthTimeout)) {
 				lastAuth = 0;
 				websStats.access++;
 				websError(wp, 401, T("Access Denied\nSession Timeout"));

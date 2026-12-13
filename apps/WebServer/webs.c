@@ -86,6 +86,7 @@ static void		websSocketEvent(int sid, int mask, int data);
 static int		websGetTimeSinceMark(webs_t wp);
 static void	 extractUploadedFileContent(webs_t wp);
 static char_t	*websSafeUrl(const char_t *url);
+extern int		websCheckSameOrigin(webs_t wp);
 
 #ifdef WEBS_LOG_SUPPORT
 static void 	websLog(webs_t wp, int code);
@@ -384,6 +385,14 @@ int websOpenListen(int port, int retries)
 	for (i = 0; i <= retries; i++) {
 		websListenSock = socketOpenConnection(NULL, port, websAccept, 0);
 		if (websListenSock >= 0) {
+#ifndef __NO_FCNTL
+			{
+				int rawFd = socketGetHandle(websListenSock);
+				if (rawFd >= 0) {
+					fcntl(rawFd, F_SETFD, FD_CLOEXEC);
+				}
+			}
+#endif
 			break;
 		}
 		port++;
@@ -610,6 +619,11 @@ void websReadEvent(webs_t wp)
 				if (fd == -1 && wp->cgiStdin != NULL) {
 					fd = gopen(wp->cgiStdin, O_CREAT | O_WRONLY | O_APPEND | O_BINARY,
 						0600);
+#ifndef __NO_FCNTL
+					if (fd >= 0) {
+						fcntl(fd, F_SETFD, FD_CLOEXEC);
+					}
+#endif
 				}
 				if (fd < 0) {
 					websError(wp, 500, T("Unable to open CGI input"));
@@ -638,6 +652,11 @@ void websReadEvent(webs_t wp)
 
 					if (!isAuth) {
 						websError(wp, 401, T("Unauthorized"));
+						done++;
+						break;
+					}
+					if (!websCheckSameOrigin(wp)) {
+						websError(wp, 403, T("Forbidden: Cross-origin request rejected"));
 						done++;
 						break;
 					}
@@ -802,6 +821,11 @@ void websReadEvent(webs_t wp)
 				if (fd == -1 && wp->cgiStdin != NULL) {
 					fd = gopen(wp->cgiStdin, O_CREAT | O_WRONLY | O_APPEND | O_BINARY,
 						0600);
+#ifndef __NO_FCNTL
+					if (fd >= 0) {
+						fcntl(fd, F_SETFD, FD_CLOEXEC);
+					}
+#endif
 				}
 				if (fd >= 0) {
 					gwrite(fd, text, gstrlen(text));
@@ -3131,7 +3155,10 @@ static void extractUploadedFileContent(webs_t wp)
                                     firstUploadFile = TRUE;
                                     if (tmpStartStr[9] == '\"' && (tmpEndStr = gstrchr(&tmpStartStr[10], '\"')) != NULL) {
                                         if ((tmpValLenByte = ((int)tmpEndStr - (int)&tmpStartStr[10])) > 0) {
-                                            tmpValLenByte = (tmpValLenByte < MAX_LINE) ? tmpValLenByte : (MAX_LINE-1);
+                                            int maxFnLen = MAX_LINE - 10; /* "filename=" (9) + NUL (1) */
+                                            if (tmpValLenByte > maxFnLen) {
+                                                tmpValLenByte = maxFnLen;
+                                            }
                                             gstrcpy(tmpNameStr, "filename=");
                                             gstrncat(tmpNameStr, &tmpStartStr[10], tmpValLenByte);
                                         }
@@ -3146,12 +3173,18 @@ static void extractUploadedFileContent(webs_t wp)
                                 /* this the parameter part */
                                 if (tmpStartStr[16] == '\"' && (tmpEndStr = gstrchr(&tmpStartStr[17], '\"')) != NULL) {
                                     if ((tmpValLenByte = ((int)tmpEndStr - (int)&tmpStartStr[17])) > 0) {
-                                        tmpValLenByte = (tmpValLenByte < MAX_LINE) ? tmpValLenByte : (MAX_LINE-1);
+                                        int rem;
+                                        if (tmpValLenByte > MAX_LINE - 2) {
+                                            tmpValLenByte = MAX_LINE - 2; /* leave room for '=' and NUL */
+                                        }
                                         gstrncpy(tmpNameStr, &tmpStartStr[17], tmpValLenByte);
                                         tmpNameStr[tmpValLenByte] = '\0';
                                         gstrcat(tmpNameStr, "=");
-                                        if (endPart > part + 2 && (tmpValLenByte = ((int)endPart - (int)part - 2)) > 0) {
-                                            tmpValLenByte = (tmpValLenByte < (MAX_LINE-(int)strlen(tmpNameStr))) ? tmpValLenByte : (MAX_LINE-strlen(tmpNameStr)-1);
+                                        rem = MAX_LINE - (int)strlen(tmpNameStr) - 1;
+                                        if (rem > 0 && endPart > part + 2 && (tmpValLenByte = ((int)endPart - (int)part - 2)) > 0) {
+                                            if (tmpValLenByte > rem) {
+                                                tmpValLenByte = rem;
+                                            }
                                             gstrncat(tmpNameStr, part, tmpValLenByte);
                                         }
                                     }    /* if ((tmpValLenByte = ((int)tmpEndStr - (int)&tmpStartStr[17])) > 0) */

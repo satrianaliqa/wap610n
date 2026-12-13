@@ -35,6 +35,8 @@ pthread_t gBurnThread;
 static pthread_mutex_t gBurnLock = PTHREAD_MUTEX_INITIALIZER;
 static int gBurnPostIsSysMalloc = 0;
 extern int waitOtherProcess;
+extern int isWaitOtherProcessBusy(void);
+extern void setWaitOtherProcess(int busy);
 #endif
 
 /* forward declarations */
@@ -179,9 +181,12 @@ void *MT_BurnAndVerifyImage(void* data)
 				if (numWrite <= 0 || ferror(fp))
 				{
 					ferror_val = ferror(fp);
-					sprintf(gMTBurnParams.errorMessage,T("Error : File could not be written<br>ferror=%d locWrite=%d numLeft=%d numWrite=%d Size=%d bytes"), ferror_val, locWrite, numLeft, numWrite, gMTBurnParams.imageSize);
+					pthread_mutex_lock(&gBurnLock);
+					snprintf(gMTBurnParams.errorMessage, sizeof(gMTBurnParams.errorMessage), T("Error : File could not be written<br>ferror=%d locWrite=%d numLeft=%d numWrite=%d Size=%d bytes"), ferror_val, locWrite, numLeft, numWrite, gMTBurnParams.imageSize);
+					gMTBurnParams.errorMessage[sizeof(gMTBurnParams.errorMessage) - 1] = '\0';
 					gMTBurnParams.precentComplete = -1;
 					gMTBurnParams.burnState = error_e;
+					pthread_mutex_unlock(&gBurnLock);
 					printf("Error numWrite=0");
 					break;
 				}
@@ -197,7 +202,9 @@ void *MT_BurnAndVerifyImage(void* data)
 					sinceFlush = 0;
 				}
 				debug_printf("MT_BurnAndVerifyImage: locWrite=%d, numLeft=%d\n", locWrite, numLeft);
-				gMTBurnParams.precentComplete = locWrite*100/gMTBurnParams.imageSize;
+				if (gMTBurnParams.imageSize > 0) {
+					gMTBurnParams.precentComplete = (int)(((unsigned long)locWrite * 100UL) / (unsigned long)gMTBurnParams.imageSize);
+				}
 
 				debug_printf("MT_BurnAndVerifyImage: Next while loop. numLeft > 0(numLef=%d)\n", numLeft);
 			}
@@ -207,24 +214,33 @@ void *MT_BurnAndVerifyImage(void* data)
 			if (numLeft == 0) {
 				if (fflush(fp) != 0) {
 					ferror_val = ferror(fp);
-					sprintf(gMTBurnParams.errorMessage,T("Error : File flush failed.<br> errno=%d ferror=%d locWrite=%d Size=%d bytes"), errno, ferror_val, locWrite, gMTBurnParams.imageSize);
+					pthread_mutex_lock(&gBurnLock);
+					snprintf(gMTBurnParams.errorMessage, sizeof(gMTBurnParams.errorMessage), T("Error : File flush failed.<br> errno=%d ferror=%d locWrite=%d Size=%d bytes"), errno, ferror_val, locWrite, gMTBurnParams.imageSize);
+					gMTBurnParams.errorMessage[sizeof(gMTBurnParams.errorMessage) - 1] = '\0';
 					gMTBurnParams.precentComplete = -1;
 					gMTBurnParams.burnState = error_e;
+					pthread_mutex_unlock(&gBurnLock);
 				} else {
 					fsync(fileno(fp));
 					ioctl(fileno(fp), BLKFLSBUF, 0);
 				}
 				if (fclose(fp) != 0) {
-					sprintf(gMTBurnParams.errorMessage,T("Error : File close failed.<br> errno=%d locWrite=%d numLeft=%d numWrite=%d Size=%d bytes"), errno, locWrite, numLeft, numWrite, gMTBurnParams.imageSize);
+					pthread_mutex_lock(&gBurnLock);
+					snprintf(gMTBurnParams.errorMessage, sizeof(gMTBurnParams.errorMessage), T("Error : File close failed.<br> errno=%d locWrite=%d numLeft=%d numWrite=%d Size=%d bytes"), errno, locWrite, numLeft, numWrite, gMTBurnParams.imageSize);
+					gMTBurnParams.errorMessage[sizeof(gMTBurnParams.errorMessage) - 1] = '\0';
 					gMTBurnParams.precentComplete = -1;
 					gMTBurnParams.burnState = error_e;
+					pthread_mutex_unlock(&gBurnLock);
 					printf("Error can not close file\n");
 				}
 				fp = NULL;
 			} else {
-				sprintf(gMTBurnParams.errorMessage,T("Error : File upload incomplete - numLeft=%d locWrite=%d Size=%d bytes<br>"), numLeft, locWrite,  gMTBurnParams.imageSize);
+				pthread_mutex_lock(&gBurnLock);
+				snprintf(gMTBurnParams.errorMessage, sizeof(gMTBurnParams.errorMessage), T("Error : File upload incomplete - numLeft=%d locWrite=%d Size=%d bytes<br>"), numLeft, locWrite, gMTBurnParams.imageSize);
+				gMTBurnParams.errorMessage[sizeof(gMTBurnParams.errorMessage) - 1] = '\0';
 				gMTBurnParams.precentComplete = -1;
 				gMTBurnParams.burnState = error_e;
+				pthread_mutex_unlock(&gBurnLock);
 				printf("Error numLeft=0\n");
 				fclose(fp);
 				fp = NULL;
@@ -232,9 +248,12 @@ void *MT_BurnAndVerifyImage(void* data)
 		}
 		else
 		{
-			sprintf(gMTBurnParams.errorMessage,T("Error : Flash File could not be Opened"));
+			pthread_mutex_lock(&gBurnLock);
+			snprintf(gMTBurnParams.errorMessage, sizeof(gMTBurnParams.errorMessage), T("Error : Flash File could not be Opened"));
+			gMTBurnParams.errorMessage[sizeof(gMTBurnParams.errorMessage) - 1] = '\0';
 			gMTBurnParams.precentComplete = -1;
 			gMTBurnParams.burnState = error_e;
+			pthread_mutex_unlock(&gBurnLock);
 			printf("can not open file\n");
 		}
 
@@ -272,7 +291,9 @@ void *MT_BurnAndVerifyImage(void* data)
 								break;
 							}
 							locVerify++;
-							gMTBurnParams.precentComplete = locVerify*100/gMTBurnParams.imageSize;
+							if (gMTBurnParams.imageSize > 0) {
+								gMTBurnParams.precentComplete = (int)(((unsigned long)locVerify * 100UL) / (unsigned long)gMTBurnParams.imageSize);
+							}
 						}
 						numLeft -= numRead;
 					} else {
@@ -421,10 +442,11 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
     int          numWrite=0;
 	int			 maxWrite;
 	size_t		 i=0;
-	char_t		 redirectPage[FNAMESIZE]; 
+	char_t		 redirectPage[256];
 	char_t		 currentPath[FNAMESIZE];
 	char_t		 targetFile[FNAMESIZE];
 	int			 configHeaderValid = 1;
+	int			 writeFailed = 0;
 	int 		rebootNeed=0;
 	pid_t		pid;
 	int			fd;
@@ -435,9 +457,10 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 	mw = websGetVar(wp, T("uploadSizeLimit"), T("0"));
 	cf = websGetVar(wp, T("configurationfile"), T("0"));
 	configurationfile = atoi(cf);
-	if (configurationfile && (gMTBurnParams.burnState > error_e || waitOtherProcess != 0)) {
+	if (configurationfile && (gMTBurnParams.burnState > error_e || isWaitOtherProcessBusy() != 0)) {
 		wp->flags &= ~WEBS_KEEP_ALIVE;
-		sprintf(redirectPage, T("admin/management.asp?error=Another+operation+is+in+progress"));
+		snprintf(redirectPage, sizeof(redirectPage), T("admin/management.asp?error=Another+operation+is+in+progress"));
+		redirectPage[sizeof(redirectPage) - 1] = '\0';
 		MT_WriteRedirectScript(wp, redirectPage);
 		websFooter(wp);
 		websDone(wp, 200);
@@ -528,7 +551,8 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 		{
 			//Jacky.Yang redirect to management.asp for u-media.
 			//sprintf(redirectPage,T("importexport.asp?error=File+%s+could+not+be+opened"),targetFile);
-			sprintf(redirectPage,T("admin/management.asp?error=File+%s+could+not+be+opened"),targetFile);
+			snprintf(redirectPage, sizeof(redirectPage), T("admin/management.asp?error=File+%s+could+not+be+opened"), targetFile);
+			redirectPage[sizeof(redirectPage) - 1] = '\0';
 			MT_WriteRedirectScript(wp, redirectPage);
 		}
 		else
@@ -550,10 +574,11 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 			fp = NULL;
 			unlink(targetFile);
 			if (wp->FileContent == NULL || numLeft <= (int)MT_CONFIG_FILE_SIG_LEN) {
-				sprintf(redirectPage, T("admin/management.asp?error=Invalid+Configuration+File"));
+				snprintf(redirectPage, sizeof(redirectPage), T("admin/management.asp?error=Invalid+Configuration+File"));
 			} else {
-				sprintf(redirectPage, T("admin/management.asp?error=File+size+limit+exceeded+allowed+maximum+size+of+%d+KB"), maxWrite/1024);
+				snprintf(redirectPage, sizeof(redirectPage), T("admin/management.asp?error=File+size+limit+exceeded+allowed+maximum+size+of+%d+KB"), maxWrite/1024);
 			}
+			redirectPage[sizeof(redirectPage) - 1] = '\0';
 			MT_WriteRedirectScript(wp, redirectPage);
 		}
 		else
@@ -577,17 +602,16 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 			while (configHeaderValid && wp->FileContent != NULL && numLeft > 0) {
 				numWrite = fwrite(&(wp->FileContent[locWrite]), sizeof(*(wp->postData)), numLeft, fp);
 				if (numWrite < numLeft) {
+					writeFailed = 1;
 					if (configurationfile)
 					{
 						//Jacky.Yang redirect to management.asp for u-media.
-						//sprintf(redirectPage,T("importexport.asp?error=File+write+failed.<br>+ferror=%d+locWrite=%d+numLeft=%d+numWrite=%d+Size=%d+bytes"), ferror(fp), locWrite, numLeft, numWrite, wp->FileContentLen);
-						sprintf(redirectPage,T("admin/management.asp?error=File+write+failed.<br>+ferror=%d+locWrite=%d+numLeft=%d+numWrite=%d+Size=%d+bytes"), ferror(fp), locWrite, numLeft, numWrite, wp->FileContentLen);
+						snprintf(redirectPage, sizeof(redirectPage), T("admin/management.asp?error=File+write+failed.+ferror=%d+locWrite=%d+numLeft=%d+numWrite=%d+Size=%d+bytes"), ferror(fp), locWrite, numLeft, numWrite, wp->FileContentLen);
+						redirectPage[sizeof(redirectPage) - 1] = '\0';
 						MT_WriteRedirectScript(wp, redirectPage);
 					}
 					else
 					{
-						//sprintf(redirectPage,T("upload.asp?error=Could+Not+Write+File&size=%d&lf=%s&rf=%s"),wp->FileContentLen,fn,targetFile);
-						//MT_WriteRedirectScript(wp, redirectPage);
 						websWrite(wp, T("Error : File could not be written<br>ferror=%d locWrite=%d numLeft=%d numWrite=%d Size=%d bytes"), ferror(fp), locWrite, numLeft, numWrite, wp->FileContentLen);
 					}
 
@@ -603,7 +627,8 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 				fclose(fp);
 				fp = NULL;
 				unlink(targetFile);
-				sprintf(redirectPage,T("admin/management.asp?error=Invalid+Configuration+File"));
+				snprintf(redirectPage, sizeof(redirectPage), T("admin/management.asp?error=Invalid+Configuration+File"));
+				redirectPage[sizeof(redirectPage) - 1] = '\0';
 				MT_WriteRedirectScript(wp, redirectPage);
 			}
 			else if (numLeft == 0) {
@@ -612,7 +637,8 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 					unlink(targetFile);
 					if (configurationfile)
 					{
-						sprintf(redirectPage,T("admin/management.asp?error=File+close+failed.<br>+errno=%d+locWrite=%d+numLeft=%d+numWrite=%d+Size=%d+bytes"), errno, locWrite, numLeft, numWrite, wp->FileContentLen);
+						snprintf(redirectPage, sizeof(redirectPage), T("admin/management.asp?error=File+close+failed.+errno=%d+locWrite=%d+numLeft=%d+numWrite=%d+Size=%d+bytes"), errno, locWrite, numLeft, numWrite, wp->FileContentLen);
+						redirectPage[sizeof(redirectPage) - 1] = '\0';
 						MT_WriteRedirectScript(wp, redirectPage);
 					}
 					else
@@ -628,7 +654,8 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 					}
 					if (configurationfile)
 					{
-						sprintf(redirectPage,T("reboot_page.asp"));
+						snprintf(redirectPage, sizeof(redirectPage), T("reboot_page.asp"));
+						redirectPage[sizeof(redirectPage) - 1] = '\0';
 						MT_WriteRedirectScript(wp, redirectPage);
 						rebootNeed = 1;
 					}
@@ -643,14 +670,18 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 					fp = NULL;
 				}
 				unlink(targetFile);
-				websWrite(wp, T("Error : File upload incomplete - numLeft=%d locWrite=%d Size=%d bytes<br>"), numLeft, locWrite, wp->FileContentLen);
+				if (!writeFailed) {
+					websWrite(wp, T("Error : File upload incomplete - numLeft=%d locWrite=%d Size=%d bytes<br>"), numLeft, locWrite, wp->FileContentLen);
+				}
 			}
 		}
     }
 	if (rebootNeed == 1) {
 		wp->flags &= ~WEBS_KEEP_ALIVE;
+		setWaitOtherProcess(1);
 		pid = fork();
 		if (pid < 0) {
+			setWaitOtherProcess(0);
 			unlink(targetFile);
 			websWrite(wp, T("Error : unable to fork apply process<br>"));
 			websFooter(wp);
@@ -662,6 +693,7 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 			debug_printf("upldForm: Leave here.(1) (pid=%d)\n", getpid());
 		} else {
 			signal(SIGCHLD, SIG_DFL);
+			signal(SIGPIPE, SIG_DFL);
 			for (fd = 3; fd < 256; fd++) {
 				close(fd);
 			}

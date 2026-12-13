@@ -54,6 +54,26 @@ static int wlIsDigitsInRange(const char *s, long minVal, long maxVal)
 	return (val >= minVal && val <= maxVal) ? 1 : 0;
 }
 
+static int wlIsSafeText(const char *s, size_t maxLen)
+{
+	size_t len = 0;
+
+	if (s == NULL) {
+		return 0;
+	}
+	while (s[len] != '\0') {
+		unsigned char c = (unsigned char)s[len];
+		if (c < 0x20 || c == 0x7f) {
+			return 0;
+		}
+		len++;
+		if (len > maxLen) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 static int wlIsValidMac(const char *s)
 {
 	int i;
@@ -789,8 +809,28 @@ static void formAccessControl(webs_t wp, char_t *path, char_t *query)
 	txopAp = websGetVar(wp, T("AC_BK_TXOP_AP"), T(""));
 
 	modeIdx = atoi(accessMode);
-	if (modeIdx < 0 || modeIdx > 3) {
-		websRedirect(wp, T("/station/wmm.asp"));
+	if (!wlIsDigitsInRange(accessMode, 0, 3) || modeIdx < 0 || modeIdx > 3) {
+		websError(wp, 400, T("Invalid WMM access category"));
+		return;
+	}
+	if ((curWmm[0] != '\0' && !wlIsDigitsInRange(curWmm, 0, 3)) ||
+	    (useAggr[0] != '\0' && !wlIsDigitsInRange(useAggr, 0, 1)) ||
+	    (accAggr[0] != '\0' && !wlIsDigitsInRange(accAggr, 0, 1)) ||
+	    (maxPkt[0] != '\0' && !wlIsDigitsInRange(maxPkt, 0, 65535)) ||
+	    (maxByte[0] != '\0' && !wlIsDigitsInRange(maxByte, 0, 1048576)) ||
+	    (tmoInt[0] != '\0' && !wlIsDigitsInRange(tmoInt, 0, 65535)) ||
+	    (minSize[0] != '\0' && !wlIsDigitsInRange(minSize, 0, 65535)) ||
+	    (addbaTmo[0] != '\0' && !wlIsDigitsInRange(addbaTmo, 0, 65535)) ||
+	    (aggrWin[0] != '\0' && !wlIsDigitsInRange(aggrWin, 0, 65535)) ||
+	    (cwMinSta[0] != '\0' && !wlIsDigitsInRange(cwMinSta, 0, 15)) ||
+	    (cwMaxSta[0] != '\0' && !wlIsDigitsInRange(cwMaxSta, 0, 15)) ||
+	    (aifsnSta[0] != '\0' && !wlIsDigitsInRange(aifsnSta, 0, 15)) ||
+	    (txopSta[0] != '\0' && !wlIsDigitsInRange(txopSta, 0, 65535)) ||
+	    (cwMinAp[0] != '\0' && !wlIsDigitsInRange(cwMinAp, 0, 15)) ||
+	    (cwMaxAp[0] != '\0' && !wlIsDigitsInRange(cwMaxAp, 0, 15)) ||
+	    (aifsnAp[0] != '\0' && !wlIsDigitsInRange(aifsnAp, 0, 15)) ||
+	    (txopAp[0] != '\0' && !wlIsDigitsInRange(txopAp, 0, 65535))) {
+		websError(wp, 400, T("Invalid WMM parameter"));
 		return;
 	}
 	isAp = (nowMode != NULL && strcmp(nowMode, "apMode") == 0) ? 1 : 0;
@@ -972,6 +1012,22 @@ static void formAdvancedWireless(webs_t wp, char_t *path, char_t *query)
 	apFwd = websGetVar(wp, T("APforwarding"), T(""));
 	relMcast = websGetVar(wp, T("ReliableMulticast"), T(""));
 
+	if ((advCoding[0] != '\0' && !wlIsDigitsInRange(advCoding, 0, 1)) ||
+	    (erpProt[0] != '\0' && !wlIsDigitsInRange(erpProt, 0, 2)) ||
+	    (protType[0] != '\0' && !wlIsDigitsInRange(protType, 0, 2)) ||
+	    (pwrSel[0] != '\0' && !wlIsDigitsInRange(pwrSel, -20, 0)) ||
+	    (qMap[0] != '\0' && !wlIsDigitsInRange(qMap, 0, 1)) ||
+	    (ethDownUp[0] != '\0' && !wlIsDigitsInRange(ethDownUp, 0, 1)) ||
+	    (radarDet[0] != '\0' && !wlIsDigitsInRange(radarDet, 0, 1)) ||
+	    (aocsRestrict[0] != '\0' && !wlIsSafeText(aocsRestrict, 128)) ||
+	    (hiddenSsid[0] != '\0' && !wlIsDigitsInRange(hiddenSsid, 0, 1)) ||
+	    (obssProt[0] != '\0' && !wlIsDigitsInRange(obssProt, 0, 1)) ||
+	    (apFwd[0] != '\0' && !wlIsDigitsInRange(apFwd, 0, 1)) ||
+	    (relMcast[0] != '\0' && !wlIsDigitsInRange(relMcast, 0, 1))) {
+		websError(wp, 400, T("Invalid advanced wireless parameter"));
+		return;
+	}
+
 	saveOldWebPid(getpid(), "wireless_advanced.asp");
 	setWaitOtherProcess(1);
 	pid = fork();
@@ -1125,8 +1181,12 @@ static void formUpdateSiteSurvey(webs_t wp, char_t *path, char_t *query)
 			T("<tr><td style=\"width:38px;word-wrap:break-word;\" align=\"center\">"
 			  "<input type=radio id=setRadio_%d name=\"setRadio\"%s></td>"),
 			i, selected ? " checked" : "");
-		websWrite(wp, T("<input type=\"hidden\" id=\"BSSID_%d\" name=\"BSSID_%d\" value=\"%s\">"),
-			i, i, e->bssid);
+		{
+			char escBssid[64];
+			wlHtmlEscape(e->bssid, escBssid, sizeof(escBssid));
+			websWrite(wp, T("<input type=\"hidden\" id=\"BSSID_%d\" name=\"BSSID_%d\" value=\"%s\">"),
+				i, i, escBssid);
+		}
 		wlHtmlEscape(e->essid, escSsid, sizeof(escSsid));
 		websWrite(wp,
 			T("<td style=\"width:183px;word-wrap:break-word;\" align=\"left\" id=ESSID_%d>"
@@ -1140,9 +1200,15 @@ static void formUpdateSiteSurvey(webs_t wp, char_t *path, char_t *query)
 		websWrite(wp, T("<input type=\"hidden\" id=\"encryType_%d\" name=\"encryType_%d\" value=\"%s\">"),
 			i, i, e->encryType);
 		if (e->hasSignal) {
-			websWrite(wp,
-				T("<td style=\"width:40px;word-wrap:break-word;\" id=singalLevel_%d align=\"center\">%d%c</td>"),
-				i, e->signalDbm, '%');
+			if (e->signalDbm < 0) {
+				websWrite(wp,
+					T("<td style=\"width:40px;word-wrap:break-word;\" id=singalLevel_%d align=\"center\">%d dBm</td>"),
+					i, e->signalDbm);
+			} else {
+				websWrite(wp,
+					T("<td style=\"width:40px;word-wrap:break-word;\" id=singalLevel_%d align=\"center\">%d%c</td>"),
+					i, e->signalDbm, '%');
+			}
 		} else {
 			websWrite(wp,
 				T("<td style=\"width:40px;word-wrap:break-word;\" id=singalLevel_%d align=\"center\">0%c</td>"),
@@ -1277,6 +1343,9 @@ static void formUpdateWPSStatus(webs_t wp, char_t *path, char_t *query)
 			? "<!--#tr id=\"w.bws.2-4\" -->WPA Personal<!--#endtr-->"
 			: "<!--#tr id=\"w.bws.2-5\" -->WPA2 Personal<!--#endtr-->";
 		break;
+	case 4:
+		secLabel = "WPA/WPA2 Enterprise";
+		break;
 	default:
 		secLabel = "<!--#tr id=\"w.bws.2-2\" -->Disabled<!--#endtr-->";
 		break;
@@ -1367,6 +1436,9 @@ static void formUpdateLinkStatus(webs_t wp, char_t *path, char_t *query)
 		break;
 	case 3:
 		secLabel = (atoi(wpaModeStr) == 1) ? "WPA Personal" : "WPA2 Personal";
+		break;
+	case 4:
+		secLabel = "WPA/WPA2 Enterprise";
 		break;
 	default:
 		secLabel = "<!--#tr id=\"w.bws.2-2\" -->Disabled<!--#endtr-->";

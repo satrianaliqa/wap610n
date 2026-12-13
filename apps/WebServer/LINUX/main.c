@@ -82,6 +82,7 @@ extern void defaultTraceHandler(int level, char_t *buf);
 extern void upldForm(webs_t wp, char_t *path, char_t *query);
 extern void formDumpFirmware(webs_t wp, char_t *path, char_t *query);
 extern int getWLSBridgePort(void);
+extern int websCgiHasActive(void);
 int isWaitOtherProcessBusy(void);
 void setWaitOtherProcess(int busy);
 
@@ -631,6 +632,7 @@ static void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 		if (hf != NULL) {
 			fprintf(hf, "%s\n", hostName);
 			fclose(hf);
+			chmod("/etc/hostname", 0644);
 		}
 		doSystem("/bin/hostname -F /etc/hostname >/dev/null 2>&1");
 	}
@@ -664,6 +666,7 @@ static void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 						fprintf(rf, "nameserver %s\n", secDns);
 					}
 					fclose(rf);
+					chmod("/tmp/resolv.conf", 0644);
 				}
 			}
 		}
@@ -1102,6 +1105,8 @@ int main(int argc, char** argv)
 	//openDebug=1;
 	
 	websMainPid = (int)getpid();
+	/* Prevent mt_api.o temp files (e.g. /tmp/web_env.tmp) from being world-readable */
+	umask(0077);
 	websDiag("startup");
 
 	firewallReloadID = msgget(FIREWALL_RELOAD_KEY, IPC_CREAT | 0666);
@@ -1158,6 +1163,7 @@ int main(int argc, char** argv)
 		printf("Cannot read parameters. Aborting.\n");
 		return -1;
 	}
+	chmod("/tmp/web_env.tmp", 0600);
 	syncShadowFromSysConf();
 
 	websInitRealm();//Add for WET610N - Ricky Cao on 2008/09/03
@@ -1182,7 +1188,7 @@ int main(int argc, char** argv)
 			/* Guard against leaked forked child ever entering main event loop */
 			_exit(0);
 		}
-		if (socketReady(-1) || socketSelect(-1, 1000)) {
+		if (socketReady(-1) || socketSelect(-1, websCgiHasActive() ? 25 : 1000)) {
 			socketProcess(-1);
 		}
 		websCgiCleanup();
@@ -1210,6 +1216,7 @@ int main(int argc, char** argv)
 			loadConfigFromFile("/mnt/jffs2/wlan0.conf");
 			loadConfigFromFile("/mnt/jffs2/sys.conf");
 			MT_ParseOnLoad();
+			chmod("/tmp/web_env.tmp", 0600);
 			syncShadowFromSysConf();
 			websInitRealm();
 			lang_free();
@@ -1442,6 +1449,7 @@ static void syncConfigFromDiskIfChanged(void)
 	c2 = syncConfPair("/mnt/jffs2/wlan0.conf", "/tmp/wlan0.conf", &wlJM, &wlJS, &wlTM, &wlTS);
 	if (c1 || c2) {
 		MT_ParseOnLoad();
+		chmod("/tmp/web_env.tmp", 0600);
 		if (c1) {
 			syncShadowFromSysConf();
 			websInitRealm();
@@ -1647,6 +1655,7 @@ static void getIfaceIpv4AndMask(const char *ifname, char *ipOut, size_t ipSize,
 	if (fd < 0) {
 		return;
 	}
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
 	if (ipOut != NULL && ipSize > 0) {
 		memset(&ifr, 0, sizeof(ifr));
 		strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
@@ -2256,6 +2265,7 @@ static void readLiveWlanRts(char *out, size_t outSize)
 	out[0] = '\0';
 	fd = socket(AF_INET, SOCK_DGRAM, 0);
 	if (fd >= 0) {
+		fcntl(fd, F_SETFD, FD_CLOEXEC);
 		memset(&wrq, 0, sizeof(wrq));
 		strncpy(wrq.if_name, "wlan0", IFNAMSIZ - 1);
 		if (ioctl(fd, API_SIOCGIWRTS, &wrq) == 0 && !wrq.u.rts.disabled && wrq.u.rts.value > 0) {
@@ -2403,6 +2413,7 @@ static void readLiveWlanIoctl(char *essidOut, size_t essidSz,
 	if (fd < 0) {
 		return;
 	}
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
 
 	if (essidOut != NULL && essidSz > 0) {
 		memset(&wrq, 0, sizeof(wrq));
@@ -2851,6 +2862,10 @@ static int websApiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 		}
 		pos = jsonAppend(body, sizeof(body), pos, "}}\n");
 		body[sizeof(body) - 1] = '\0';
+		if (pos >= sizeof(body) - 1) {
+			sendJsonResponse(wp, 500, "{\"error\":\"wmm_json_truncated\"}\n");
+			return 1;
+		}
 		sendJsonResponse(wp, 200, body);
 		return 1;
 	}
@@ -2949,7 +2964,7 @@ static int websApiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 			wlsPort = getWLSBridgePort();
 			while ((nread = fread(recs, sizeof(api_br_fdb_t), 32, fp)) > 0) {
 				for (i = 0; i < nread; i++) {
-					char macStr[20], nameEsc[128];
+					char macStr[20], ipEsc[48], nameEsc[128];
 					const char *ipStr = "";
 					const char *nameRaw = "";
 					const char *ifaceStr;
@@ -2976,11 +2991,12 @@ static int websApiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 							break;
 						}
 					}
+					jsonEscapeCopy(ipEsc, sizeof(ipEsc), ipStr);
 					jsonEscapeCopy(nameEsc, sizeof(nameEsc), nameRaw);
 					ifaceStr = (wlsPort > 0 && (int)recs[i].port_no == wlsPort) ? "Wi-Fi" : "LAN";
 					pos = jsonAppend(body, sizeof(body), pos,
 						"%s{\"mac\":\"%s\",\"ip\":\"%s\",\"name\":\"%s\",\"iface\":\"%s\"}",
-						(count == 0) ? "" : ",", macStr, ipStr, nameEsc, ifaceStr);
+						(count == 0) ? "" : ",", macStr, ipEsc, nameEsc, ifaceStr);
 					count++;
 				}
 				if (pos + 256 >= sizeof(body)) {
@@ -3587,6 +3603,8 @@ int websLaunchCgiProc(char_t *cgiPath, char_t **argp, char_t **envp,
 		}
 		return -1;
 	}
+	fcntl(fdin, F_SETFD, FD_CLOEXEC);
+	fcntl(fdout, F_SETFD, FD_CLOEXEC);
 
 	rc = pid = fork();
 	if (pid == 0) {
