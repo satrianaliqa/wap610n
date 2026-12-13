@@ -65,3 +65,42 @@ Comprehensive tracking checklist synchronized with `testing` (`origin/testing`),
 
 - [x] **P3-01** Replace `wireless.o` and `wps.o` proprietary blobs with C89 (`USE_BLOB_WIRELESS=0`, `USE_BLOB_WPS=0` on `testing`; remaining 5 blobs optional).
 - [x] **P3-02** Compact SPA WebUI (`rootfs-star/root/mtlk/web/index.html`) + zero-fork `/api/state.json` & diagnostics CGI implemented on `testing`.
+
+---
+
+## Phase 4 — Analisis Forensik Reset Tombol & WebUI Flashing (Selesai di Kode)
+
+Panduan lengkap recovery tanpa UART (U-Boot power-on reset), via UART `38400 8N1`, dan checklist uji hardware fisik terdokumentasi di [`RECOVERY_AND_FLASHING_GUIDE.md`](RECOVERY_AND_FLASHING_GUIDE.md).
+
+- [x] **RF-01** `apps/gpio_driver/gpioDevice.c`: tunda sampling pertama `gpio_pbc_start()` sebesar 75 ms via `pbc_timer` (bukan T=0 ms dalam ISR) dan tambah toleransi *contact bounce* 3 sampel (`~225 ms`) khusus `RESET_DFT_GPIO` (`GPIO 3`) agar mikroswitch tua tidak batal reset.
+- [x] **RF-02** `rootfs-star/root/mtlk/etc/mtlk_restore_defaults.sh`: hapus seluruh config custom `/mnt/jffs2/{router,vlan,routes,qos,portfwd,ddns,watchdog,led,tz}.conf`, `rc.local`, `dropbear/{authorized_keys,known_hosts}`, dan `/tmp/managed_*` agar factory reset benar-benar mengembalikan Bridge AP bersih (`192.168.1.1`).
+- [x] **RF-03** `apps/WebServer/upldform.c`: hentikan pembunuhan `mtlk_pbc_reboot.sh` saat upgrade firmware (sehingga tombol Reset tetap hidup bila upgrade gagal).
+- [x] **RF-04** Dokumentasikan U-Boot power-on hard reset (`check_restore_default 3` → `erase 0x103E0000 +20000` saat tombol Reset ditahan 6–8 detik dari kondisi mati) & UART recovery di `RECOVERY_AND_FLASHING_GUIDE.md`.
+- [x] **RF-05** `apps/WebServer/webs.c`: perbaiki `websVerifyUploadAuth()` agar mendukung **Basic Auth & Digest Auth** (`websCalcDigest`) serta fallback baca `AdminPassword`/`Password` dari `/mnt/jffs2/sys.conf` dan `/tmp/sys.conf`.
+- [x] **RF-06** `apps/WebServer/webs.c`: drop kernel page cache (`/proc/sys/vm/drop_caches`) sebelum `malloc()` upload firmware, dengan fallback otomatis `killall upnpd udhcpc wpa_supplicant wsccmd` + retry `malloc()` sekali pada 32 MB SDRAM.
+- [x] **RF-07** `apps/WebServer/upldform.c` & `rootfs-star/root/mtlk/web/index.html`: flush `fflush`/`fsync`/`BLKFLSBUF` tiap **256 KB** saat burn `/dev/mtdblock2` (hemat ~2.8 MB peak RAM dirty cache), hapus spawn `tclsh` (`mtlk_wps_cmd.tcl stop`) saat memegang buffer 3 MB, dan kembalikan pesan `error=...` asli ke SPA `index.html`.
+
+---
+
+## Backlog Pengembangan & Refactoring Selanjutnya (Prioritas Stabilitas & 32 MB SDRAM)
+
+Daftar rinci pekerjaan lanjutan yang siap dieksekusi bertahap (dapat dikerjakan tanpa hardware fisik untuk Batch A–C, dan dilanjutkan Hardware Gate begitu unit fisik tersedia):
+
+### Batch A — Responsivitas CPU 200 MHz & Eliminasi Spaghetti Runtime Scripts
+- [ ] **DEV-A1** Bersihkan ~100 sisa write blocking `> /dev/console` di `init_security.sh`, `mtlk_linkstat_event.sh`, `mtlk_wps_cmd.tcl`, `mtlk_wps_event.sh`, `dhcp.tcl`, `dhcp_timer.sh`, `del_wps_temp.sh`, `umedia_kill_process.sh`; audit & hapus dead script `mtlk_linkstat_event_jacky.sh`.
+- [ ] **DEV-A2** Pecah monolith `rootfs-star/root/mtlk/web/cgi-bin/router_ctl.cgi` (`1,325` baris) menjadi dispatcher ringan (~120 baris) + modul *lazy-load* per domain di `/root/mtlk/web/cgi-bin/lib/*.sh` agar BusyBox `ash` tidak mem-parse 1,300+ baris tiap 1 HTTP request.
+- [ ] **DEV-A3** Refactor `rootfs-star/etc/udhcpc/dhcp.tcl` ke `/bin/sh` murni (memanfaatkan `/lib/wap610n_conf.sh`) agar setiap DHCP renew lease tidak lagi memuat interpreter `tclsh` (`104 KB`) ke SDRAM.
+
+### Batch B — Penghematan SDRAM Tambahan (~250–550 KB)
+- [ ] **DEV-B1** Tambah opsi compile-time `ENABLE_HNAP=0` di `apps/WebServer/LINUX/Makefile` untuk mematikan HNAP legacy (`hnap_config_metalink.c` 2,887 baris + `device_discover.c` 1,605 baris + `xml_tree.c`), membuang `um.o`/`umui.o`/`emfdb.o` yang tidak dipakai (`UMSW` kosong), dan mengevaluasi pelepasan `libexpat.so.1.5.2` (~175 KB SDRAM) bila tidak ada pemakai lain.
+- [ ] **DEV-B2** Evaluasi pemangkasan file `.asp` & aset gambar OEM lama (~320 KB) yang sudah sepenuhnya tergantikan oleh SPA `rootfs-star/root/mtlk/web/index.html`.
+
+### Batch C — Modularisasi C, Kebersihan Repo (`P2-06`) & CSRF `/goform/*` (`P2-05`)
+- [ ] **DEV-C1** Pecah monolith `apps/WebServer/LINUX/main.c` (`3,654` baris) menjadi `api_json.c` (endpoint `/api/*.json`) dan `sysconf_util.c` (helper baca/tulis config & validasi).
+- [ ] **DEV-C2** (`P2-05`) Tambah cek Same-Origin (`Origin`/`Referer` vs `Host`) ringan pada handler POST `/goform/*` di `webs.c` / `form.c`.
+- [ ] **DEV-C3** (`P2-06`) Pangkas dead repo bloat (~75+ MB: `toolchain/` 55 MB, `apps/e2fsprogs-1.40.4/` 14 MB, `apps/wpa_supplicant-0.5/` 3.8 MB, `apps/Intel-WPS/` 2.6 MB, `apps/mtlk_vb_upnpd/`, `apps/detected_BrLoop/`) & selaraskan catatan uClibc `0.9.28`/`0.9.29`.
+
+### Hardware Gate — Menunggu Akses Unit Fisik WAP610N
+- [ ] **HW-01** (`P0-12`) Verifikasi mode AP WPA2-PSK (AES) & WPS di hardware fisik (pastikan apakah `ap_upper.bin` cukup tanpa `hostapd`).
+- [ ] **HW-02** Ambil output `dmesg` untuk mengidentifikasi 2–4 file `ProgModel_*.bin` yang benar-benar dimuat `mtlk.ko` di `HWTYPE=B5`, lalu pangkas 90+ `ProgModel_*` board lain (**estimasi hemat ~1.0–1.1 MB SDRAM permanen**, menurunkan ramdisk ext2 dari `8,192 KB` → `~6,912–7,168 KB`!).
+- [ ] **HW-03** Uji tombol Reset fisik (tahan 4 detik saat Linux menyala & 7 detik saat power-on U-Boot), uji WebUI firmware upgrade end-to-end, dan rekam baseline `free` / `sysmon` di hardware nyata.

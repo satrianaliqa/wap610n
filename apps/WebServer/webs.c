@@ -125,51 +125,128 @@ int getFlashSize(void)
 }
 //Tom.Hung 2009-7-21
 
+static int websLoadAdminPass(char_t *outPass, size_t outSize)
+{
+	static const char *confPaths[2] = { "/mnt/jffs2/sys.conf", "/tmp/sys.conf" };
+	FILE *fp;
+	char line[256];
+	int idx;
+	int found = 0;
+
+	if (outPass == NULL || outSize < 2) {
+		return 0;
+	}
+	outPass[0] = '\0';
+	if (MT_Get_Param(MTSECURITY_USER_PASSWD_VAR_NAME, outPass, (int)(outSize - 1)) > 0) {
+		outPass[outSize - 1] = '\0';
+		if (outPass[0] != '\0') {
+			return 1;
+		}
+	}
+	for (idx = 0; idx < 2; idx++) {
+		fp = fopen(confPaths[idx], "r");
+		if (fp == NULL) {
+			continue;
+		}
+		found = 0;
+		while (fgets(line, sizeof(line), fp) != NULL) {
+			char *p = line;
+			size_t klen = 0;
+			char *eq;
+			char *val;
+			char *end;
+
+			while (*p == ' ' || *p == '\t') p++;
+			if (*p == '^') p++;
+			if (strncmp(p, "AdminPassword", 13) == 0 &&
+				(p[13] == '=' || p[13] == ' ' || p[13] == '\t')) {
+				klen = 13;
+			} else if (strncmp(p, "Password", 8) == 0 &&
+				(p[8] == '=' || p[8] == ' ' || p[8] == '\t')) {
+				klen = 8;
+			} else {
+				continue;
+			}
+			eq = strchr(p + klen, '=');
+			if (eq == NULL) {
+				continue;
+			}
+			val = eq + 1;
+			while (*val == ' ' || *val == '\t') val++;
+			end = strpbrk(val, "\r\n");
+			if (end != NULL) {
+				*end = '\0';
+			}
+			end = val + strlen(val);
+			while (end > val && (end[-1] == ' ' || end[-1] == '\t')) {
+				end--;
+				*end = '\0';
+			}
+			if (val[0] != '\0') {
+				strncpy(outPass, val, outSize - 1);
+				outPass[outSize - 1] = '\0';
+				found = 1;
+			}
+		}
+		fclose(fp);
+		if (found) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static void websDropKernelCaches(void)
+{
+	FILE *fp = fopen("/proc/sys/vm/drop_caches", "w");
+	if (fp != NULL) {
+		fputs("3\n", fp);
+		fclose(fp);
+	}
+}
+
 static int websVerifyUploadAuth(webs_t wp)
 {
 	char_t adminPass[MT_MAX_PARAM_VALUE_LENGTH];
-	FILE *fp;
-	char line[256];
+#ifdef DIGEST_ACCESS_SUPPORT
+	char_t *savedPass = NULL;
+	char_t *digestCalc = NULL;
+	int ok = 0;
+#endif
 
 	if (wp == NULL) {
+		return 0;
+	}
+	if (!websLoadAdminPass(adminPass, sizeof(adminPass))) {
 		return 0;
 	}
 	if (wp->flags & WEBS_AUTH_BASIC) {
 		if (wp->password == NULL || wp->password[0] == '\0') {
 			return 0;
 		}
-		memset(adminPass, 0, sizeof(adminPass));
-		if (MT_Get_Param(MTSECURITY_USER_PASSWD_VAR_NAME, adminPass, sizeof(adminPass) - 1) > 0) {
-			adminPass[sizeof(adminPass) - 1] = '\0';
-			if (adminPass[0] != '\0') {
-				return (strcmp(wp->password, adminPass) == 0) ? 1 : 0;
-			}
-		}
-		/* Fallback check in /tmp/sys.conf (handles optional spaces and '^' prefix) */
-		fp = fopen("/tmp/sys.conf", "r");
-		if (fp != NULL) {
-			while (fgets(line, sizeof(line), fp) != NULL) {
-				char *p = line;
-				while (*p == ' ' || *p == '\t') p++;
-				if (*p == '^') p++;
-				if (strncmp(p, "AdminPassword", 13) == 0 &&
-					(p[13] == '=' || p[13] == ' ' || p[13] == '\t')) {
-					char *eq = strchr(p + 13, '=');
-					if (eq != NULL) {
-						char *val = eq + 1;
-						char *nl;
-						while (*val == ' ' || *val == '\t') val++;
-						nl = strpbrk(val, "\r\n");
-						if (nl != NULL) *nl = '\0';
-						fclose(fp);
-						return (val[0] != '\0' && strcmp(wp->password, val) == 0) ? 1 : 0;
-					}
-				}
-			}
-			fclose(fp);
-		}
-		return 0;
+		return (strcmp(wp->password, adminPass) == 0) ? 1 : 0;
 	}
+#ifdef DIGEST_ACCESS_SUPPORT
+	if (wp->flags & WEBS_AUTH_DIGEST) {
+		if (wp->digest == NULL || wp->nonce == NULL || wp->uri == NULL ||
+			wp->realm == NULL || wp->userName == NULL ||
+			gstrcmp(wp->uri, wp->path) != 0) {
+			return 0;
+		}
+		savedPass = wp->password;
+		wp->password = bstrdup(B_L, adminPass);
+		if (wp->password != NULL) {
+			digestCalc = websCalcDigest(wp);
+			if (digestCalc != NULL && gstrcmp(wp->digest, digestCalc) == 0) {
+				ok = 1;
+			}
+			bfreeSafe(B_L, digestCalc);
+			bfree(B_L, wp->password);
+		}
+		wp->password = savedPass;
+		return ok;
+	}
+#endif
 	return 0;
 }
 
@@ -571,9 +648,19 @@ void websReadEvent(webs_t wp)
 							fclose(upFlag);
 						}
 					}
+					if (gMTBurnParams.burnState <= error_e && wp->FileContentLen >= 0 &&
+						wp->clen >= 0 && wp->clen <= maxUpload) {
+						websDropKernelCaches();
+						buffer = (char *)malloc((size_t)(wp->clen + wp->lenPostData + 1));
+						if (buffer == NULL) {
+							/* Reclaim RAM on 32MB hardware by stopping non-essential daemons and retrying once */
+							system("killall upnpd udhcpc wpa_supplicant wsccmd >/dev/null 2>&1");
+							websDropKernelCaches();
+							buffer = (char *)malloc((size_t)(wp->clen + wp->lenPostData + 1));
+						}
+					}
 					if (gMTBurnParams.burnState > error_e || wp->FileContentLen < 0 ||
-						wp->clen < 0 || wp->clen > maxUpload ||
-						!(buffer = (char *)malloc((size_t)(wp->clen + wp->lenPostData + 1))))
+						wp->clen < 0 || wp->clen > maxUpload || buffer == NULL)
 					{
 						if (gMTBurnParams.burnState <= error_e) {
 							unlink("/var/firmware_upgrading");

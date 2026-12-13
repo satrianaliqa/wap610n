@@ -63,6 +63,7 @@ static int numPushButtons;
 module_param_array(pushButtons, int, &numPushButtons, 0);
 
 static int pbc_flag[MAX_GPIOS];
+static int pbc_miss_count[MAX_GPIOS];
 static int major;
 static spinlock_t gpio_lock = SPIN_LOCK_UNLOCKED;
 static int gpio_unloading = 0;
@@ -140,6 +141,8 @@ void pbc_validate_push(unsigned long pbc_wait_flag)
 	unsigned int gpio = pbc_wait_flag >> 16;
 	unsigned long pb_waiting_time;
 	unsigned long flags;
+	int max_misses;
+	int released = 0;
 
 	if (gpio >= MAX_HW_GPIOS)
 		return;
@@ -148,13 +151,27 @@ void pbc_validate_push(unsigned long pbc_wait_flag)
 	timer_expires = MSECS_TO_JIFFIES(75) + jiffies;
 	pbc_wait_flag++;
 	str9100_gpio_in_bit(&temp, gpio);
+
+	/* Tolerate brief contact bounce (~150ms) on aged Reset microswitch (GPIO 3) */
+	max_misses = (gpio == RESET_DFT_GPIO) ? 3 : 1;
 	if (temp == GPIO_OFF) {
 		spin_lock_irqsave(&gpio_lock, flags);
-		if (!gpio_unloading) {
-			str9100_gpio_set_edgeintr(&gpio_pbc_start, PIN_TRIG_SINGLE, PIN_TRIG_FAILING, gpio);
+		pbc_miss_count[gpio]++;
+		if (pbc_miss_count[gpio] >= max_misses) {
+			pbc_miss_count[gpio] = 0;
+			if (!gpio_unloading) {
+				str9100_gpio_set_edgeintr(&gpio_pbc_start, PIN_TRIG_SINGLE, PIN_TRIG_FAILING, gpio);
+			}
+			released = 1;
 		}
 		spin_unlock_irqrestore(&gpio_lock, flags);
-		return;
+		if (released) {
+			return;
+		}
+	} else {
+		spin_lock_irqsave(&gpio_lock, flags);
+		pbc_miss_count[gpio] = 0;
+		spin_unlock_irqrestore(&gpio_lock, flags);
 	}
 
 	if (gpio == RESET_DFT_GPIO) {
@@ -207,9 +224,16 @@ void gpio_pbc_start(int gpio)
 		spin_unlock_irqrestore(&gpio_lock, flags);
 		return;
 	}
+	pbc_miss_count[gpio] = 0;
+	/* Defer first sample by 75ms so mechanical switch bounce on falling edge does not abort */
+	if (timer_pending(pbc_timer + gpio))
+		del_timer(pbc_timer + gpio);
+	init_timer(pbc_timer + gpio);
+	pbc_timer[gpio].expires = MSECS_TO_JIFFIES(75) + jiffies;
+	pbc_timer[gpio].data = ((unsigned long)gpio << 16);
+	pbc_timer[gpio].function = pbc_validate_push;
+	add_timer(pbc_timer + gpio);
 	spin_unlock_irqrestore(&gpio_lock, flags);
-
-	pbc_validate_push((unsigned long)gpio << 16);
 }
 
 void gpio_pbc_end(int gpio)
@@ -252,6 +276,7 @@ int gpio_init(void)
 		ledPatternsUsed[i].curr_index = 0;
 		ledPatternsUsed[i].curr_repetition = 0;
 		pbc_flag[i] = 0;
+		pbc_miss_count[i] = 0;
 	}
 
 	for (i = 0; i < numOutputLeds && i < MAX_GPIOS; i++) {

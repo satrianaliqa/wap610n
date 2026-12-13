@@ -963,11 +963,11 @@ function flashFw(){
   xhr.onload=()=>{
     if(xhr.status<200||xhr.status>=400){hideModal();msg('Firmware upload failed (HTTP '+xhr.status+')');return;}
     const rt=xhr.responseText||'';
-    const em=/error=([^"'&\s<]+)/i.exec(rt);
+    const em=/error=([^"'&\n<]+)/i.exec(rt);
     if(em){
       hideModal();
       let errMsg='Image rejected';
-      try{errMsg=decodeURIComponent(em[1].replace(/\+/g,' '));}catch{errMsg=em[1];}
+      try{errMsg=decodeURIComponent(em[1].replace(/\+/g,' ')).trim();}catch{errMsg=em[1].trim();}
       msg('Firmware upgrade failed: '+errMsg);
       return;
     }

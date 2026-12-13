@@ -85,6 +85,17 @@ if ! cat "$PRIMARY_CONF" "$SAVED_CONFIG_PATH/$ADMIN_CONF" \
 	exit 1
 fi
 
+# Remove extended custom configs so factory reset restores clean reachable Bridge AP (192.168.1.1)
+rm -f "$CONFIGS_PATH/router.conf" "$CONFIGS_PATH/vlan.conf" \
+	"$CONFIGS_PATH/routes.conf" "$CONFIGS_PATH/qos.conf" \
+	"$CONFIGS_PATH/portfwd.conf" "$CONFIGS_PATH/ddns.conf" \
+	"$CONFIGS_PATH/watchdog.conf" "$CONFIGS_PATH/led.conf" \
+	"$CONFIGS_PATH/tz.conf" "$CONFIGS_PATH/rc.local" \
+	"$CONFIGS_PATH/dropbear/authorized_keys" \
+	"$CONFIGS_PATH/dropbear/known_hosts" \
+	/tmp/managed_routes.state /tmp/managed_vlans.state \
+	/tmp/mini_nat.conf /tmp/wan_status.conf 2>/dev/null || true
+
 if [ -f "$CONFIGS_PATH/sys.conf" ]; then
 	cp -f "$CONFIGS_PATH/sys.conf" "$CONFIGS_PATH/sys.old.conf" || exit 1
 fi

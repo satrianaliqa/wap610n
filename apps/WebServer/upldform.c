@@ -91,6 +91,7 @@ void *MT_BurnAndVerifyImage(void* data)
 	int isLittleEndian = MT_IsLittleEndian();
 	int dummy_crc[] = {0xFFFFFFFF,0xFFFFFFFF,0xFFFFFFFF,0xFFFFFFFF};
 	int size;
+	int sinceFlush = 0;
 
 	debug_printf("MT_BurnAndVerifyImage:Into MT_BurnAndVerifyImage function.(pid=%d)\n", getpid());
 
@@ -157,6 +158,7 @@ void *MT_BurnAndVerifyImage(void* data)
 		}
 		pthread_mutex_unlock(&gBurnLock);
 		locWrite = 0;
+		sinceFlush = 0;
 		numLeft = gMTBurnParams.imageSize;
 		debug_printf("MT_BurnAndVerifyImage: gMTBurnParams.retryCount=%d(pid=%d)\n", gMTBurnParams.retryCount, getpid());
 		if ((fp = fopen(gMTBurnParams.fName, "w+b")) != NULL)
@@ -186,6 +188,14 @@ void *MT_BurnAndVerifyImage(void* data)
         
 				locWrite += numWrite;
 				numLeft -= numWrite;
+				sinceFlush += numWrite;
+				if (sinceFlush >= 262144) {
+					/* Cap dirty mtdblock2 page-cache footprint at 256KB on 32MB SDRAM */
+					fflush(fp);
+					fsync(fileno(fp));
+					ioctl(fileno(fp), BLKFLSBUF, 0);
+					sinceFlush = 0;
+				}
 				debug_printf("MT_BurnAndVerifyImage: locWrite=%d, numLeft=%d\n", locWrite, numLeft);
 				gMTBurnParams.precentComplete = locWrite*100/gMTBurnParams.imageSize;
 
@@ -1028,13 +1038,12 @@ void BurnImage(webs_t wp, char_t * path, char_t * query)
 				gMTBurnParams.imageSize = wp->FileContentLen;
 				gMTBurnParams.precentComplete = 0;
 
-				/* Write GPIO/flag directly and batch daemon shutdown into one shell call
-				 * to avoid repeated fork() spikes under -lpthread while holding ~3.8 MB. */
+				/* Write GPIO/flag directly and stop heavy background daemons without spawning
+				 * tclsh or killing mtlk_pbc_reboot.sh (keeps hardware Reset button active). */
 				writeProcOrFlagFile("/dev/gpio2", "2\n");
 				writeProcOrFlagFile("/var/firmware_upgrading", "1\n");
-				doSystem("killall upnpd udhcpc wpa_supplicant >/dev/null 2>&1; "
-					"pkill -f '[m]tlk_upnpd_monitor\\.sh|[m]tlk_pbc_reboot\\.sh|[W]PS_PBC\\.sh' >/dev/null 2>&1; "
-					"cd /root/mtlk/etc && ./mtlk_wps_cmd.tcl stop >/dev/null 2>&1");
+				doSystem("killall upnpd udhcpc wpa_supplicant wsccmd >/dev/null 2>&1; "
+					"pkill -f '[m]tlk_upnpd_monitor\\.sh|[W]PS_PBC\\.sh' >/dev/null 2>&1");
 
 				if (pthread_create(&gBurnThread, NULL, &MT_BurnAndVerifyImage, NULL) != 0) {
 					unlink("/var/firmware_upgrading");
@@ -1070,9 +1079,23 @@ void BurnImage(webs_t wp, char_t * path, char_t * query)
 		printf("Freeing wp postdata\n");
 	}
 
-    // Redirect to the status page or respond to hidden iframe
+    // Redirect to the status page or respond to hidden iframe / SPA XHR
 	if (statusPageName[0] == '\0' || strcmp(statusPageName, "admin/upgrade.asp") == 0 || strcmp(statusPageName, "/admin/upgrade.asp") == 0) {
-		websWrite(wp, T("<head><title>OK</title></head><body>OK</body>\r\n"));
+		if (gMTBurnParams.burnState == error_e && gMTBurnParams.errorMessage[0] != '\0') {
+			char_t safeErr[MT_MAX_PARAM_VALUE_LENGTH];
+			size_t ei = 0, eo = 0;
+			while (gMTBurnParams.errorMessage[ei] != '\0' && eo + 1 < sizeof(safeErr)) {
+				char_t ch = gMTBurnParams.errorMessage[ei++];
+				if (ch == '<' || ch == '>' || ch == '"' || ch == '\'' || ch == '&' || ch == '\r' || ch == '\n') {
+					ch = ' ';
+				}
+				safeErr[eo++] = ch;
+			}
+			safeErr[eo] = '\0';
+			websWrite(wp, T("<head><title>ERROR</title></head><body>error=%s</body>\r\n"), safeErr);
+		} else {
+			websWrite(wp, T("<head><title>OK</title></head><body>OK</body>\r\n"));
+		}
 	} else {
 		snprintf(redirectPage, sizeof(redirectPage), "%s", statusPageName);
 		redirectPage[sizeof(redirectPage) - 1] = '\0';
