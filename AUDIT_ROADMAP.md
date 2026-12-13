@@ -18,12 +18,13 @@ Checklist pengembangan dan stabilisasi firmware yang tersinkronisasi dengan bran
 |---|---|---:|---:|---|
 | **Phase 0** | Critical Bugfixes, Regressions & Security Hardening | 11 | 12 | Done in Code (Pending HW Gate `P0-12`) |
 | **Phase 1** | RAM/Flash Quick Wins & Build Hygiene | 7 | 8 | Done (`P1-07` Dropbear Deferred) |
-| **Phase 2** | Runtime Modernization & Baseline Efficiency | 4 | 6 | Core Done (`P2-05`/`P2-06` Backlog) |
+| **Phase 2** | Runtime Modernization & Baseline Efficiency | 5 | 6 | Done (`P2-05` Done, `P2-06` Dead Repo Backlog) |
 | **Phase 3** | Modern SPA WebUI & C89 Blob Replacement | 2 | 2 | Done on `testing` (`index.html` + `wireless.c`/`wps.c`) |
 | **Phase 4** | Forensik Tombol Reset & WebUI Flashing (`RF-01..07`) | 7 | 7 | Done in Code (Pending HW Verification) |
 | **Phase 5** | Deep Full-Stack Firmware Stabilization (`ST-01..26`) | 26 | 26 | Done & Live-HW Verified |
 | **Phase 6** | Live-HW Swarm Bug Hunt (`de432a22`, `a813ee50`, `d619dca9`) | 3 | 3 | Done (47 files, Verifier PASS) |
-| **Total** | | **60** | **64** | |
+| **Phase 7** | Code Structure & DX Refactor (`STB-01..04`, `DX-01..02`) | 6 | 6 | Done (29 files, `make dev-check` PASS) |
+| **Total** | | **67** | **71** | |
 
 ---
 
@@ -106,14 +107,16 @@ Panduan lengkap recovery tanpa UART (U-Boot power-on reset), via UART `38400 8N1
 
 ---
 
-## Backlog Lanjutan — Jalur Stabilisasi Firmware
+## Backlog Lanjutan — Jalur Stabilisasi Firmware & DX
 
-### Prioritas 1 — Stabilitas Runtime & Maintainability (Dapat Dikerjakan Tanpa Hardware)
-- [ ] **STB-01** (`DEV-A3`) Refactor `rootfs-star/etc/udhcpc/dhcp.tcl` ke `/bin/sh` murni (memanfaatkan `/lib/wap610n_conf.sh`) agar setiap DHCP renew tidak perlu memuat `tclsh` (`104 KB`) ke SDRAM dan lebih mudah diaudit/dirawat.
-- [ ] **STB-02** (`DEV-A2`) Pecah monolith `rootfs-star/root/mtlk/web/cgi-bin/router_ctl.cgi` (`1,350+` baris) menjadi dispatcher ringan (~120 baris) + modul *lazy-load* per domain di `/root/mtlk/web/cgi-bin/lib/*.sh` untuk memangkas waktu parsing `ash` di CPU 200 MHz.
-- [ ] **STB-03** (`DEV-C1`) Pecah monolith `apps/WebServer/LINUX/main.c` (`3,650+` baris) menjadi `api_json.c` dan `sysconf_util.c` agar mudah diaudit dan bebas regresi.
-- [ ] **STB-04** (`P2-05`) Tambah proteksi Same-Origin ringan (`Origin`/`Referer` vs `Host`) pada `/goform/*` di `webs.c` / `form.c`.
-- [ ] **STB-05** (`P2-06`) Audit & bersihkan dead repo bloat di source tree (bukan runtime flash) serta selaraskan catatan uClibc `0.9.28`/`0.9.29`.
+### Prioritas 1 — Stabilitas Runtime, Modularitas & DX (Selesai di `testing` Kecuali `STB-05`)
+- [x] **STB-01** (`DEV-A3` — `b4bb2a93`) Refactor `rootfs-star/etc/udhcpc/dhcp.tcl` ke `/bin/sh` murni (`dhcp.sh` 558 baris berbasis `/lib/wap610n_conf.sh` + shim 2 baris `dhcp.tcl` yang kompatibel semua caller & `tclsh info complete`) tanpa memuat `tclsh` (`104 KB`) ke SDRAM tiap DHCP renew.
+- [x] **STB-02** (`DEV-A2` — `b4bb2a93`) Pecah monolith `rootfs-star/root/mtlk/web/cgi-bin/router_ctl.cgi` (`~1,360` baris) menjadi dispatcher tipis (`207` baris) + modul *lazy-load* per domain di `/root/mtlk/web/cgi-bin/lib/{common,state,network,wireless,services,system}.sh` untuk memangkas waktu parsing `ash` di CPU 200 MHz.
+- [x] **STB-03** (`DEV-C1` — `6c04dacd`) Pecah monolith `apps/WebServer/LINUX/main.c` (`3,685` baris → `639` baris) menjadi `wap610n_internal.h`, `sysconf_util.c`, `api_json.c`, dan `net_forms.c` dengan linking C89/GCC 3.4.6 bersih.
+- [x] **STB-04** (`P2-05` — `d619dca9`) Tambah proteksi Same-Origin (`Origin`/`Referer` vs `Host`, normalisasi `:80`, tolak `Origin: null`) pada `/goform/*` POST handlers di `webs.c` / `form.c`.
+- [x] **DX-01** (`06d9e993`) Modularisasi source SPA `rootfs-star/root/mtlk/web/index.html` (~98 KB) ke `webui/` (`template.html`, `style.css`, 7 modul `webui/js/*.js`) + zero-dependency bundler & verifier `devscripts/build-webui.sh` (`--check`) dengan output byte-for-byte identik.
+- [x] **DX-02** (`02a1919f`) Tambah harness verifikasi lokal cepat `make dev-check` (`devscripts/dev-check.sh`) + 53 unit test POSIX `tests/test_wap610n_conf.sh` (<4s untuk compile-check 19 unit C89, 86 POSIX/CGI + 13 bash, 26 Tcl, JS/bundle drift, BusyBox 1.8.1 & hygiene guards).
+- [ ] **STB-05** (`P2-06`) Audit & bersihkan dead repo bloat di source tree (bukan runtime flash) serta selaraskan catatan uClibc `0.9.28`/`0.9.29` *(belum disentuh sesuai arahan user)*.
 
 ### Prioritas 2 — Hardware Gate (Begitu Unit Fisik WAP610N Tersedia)
 - [ ] **HW-01** Jalankan paket diagnostik di [`STABILITY_ANALYSIS_NOTES.md`](STABILITY_ANALYSIS_NOTES.md) dan verifikasi `HW-W5` (`P0-12` AP WPA2-PSK/WPS), `HW-R2` (`gunzip /dev/mtdblock4`), `HW-K1` (`arch_idle` vs CFI NOR save), `HW-K3` (`eth0 down/up` + MDIO), dan `HW-W1` (`iwconfig`/`iwlist`/`mtdump` parsing).
