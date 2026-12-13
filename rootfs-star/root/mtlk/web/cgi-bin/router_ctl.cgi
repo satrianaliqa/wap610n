@@ -58,7 +58,24 @@ json_esc() {
     }'
 }
 
+# Zero-fork JSON string escaper for common safe ASCII values; falls back to awk only when needed
+jstr() {
+    case "$1" in
+        '') return 0 ;;
+        *[!A-Za-z0-9._:/@+,\ -]*)
+            printf '%s' "$1" | json_esc
+            ;;
+        *)
+            printf '%s' "$1"
+            ;;
+    esac
+}
+
 url_decode() {
+    case "$1" in
+        *[%+]*) ;;
+        *) printf '%s' "$1"; return 0 ;;
+    esac
     printf '%s' "$1" | awk '
     BEGIN {
         for (i = 0; i < 256; i++) hex[sprintf("%02x", i)] = sprintf("%c", i)
@@ -85,16 +102,20 @@ url_decode() {
 }
 
 is_ipv4() {
-    case "$1" in ''|*[!0-9.]*) return 1 ;; esac
-    awk -v ip="$1" 'BEGIN {
-        n = split(ip, o, ".")
-        if (n != 4) exit 1
-        for (i = 1; i <= 4; i++) {
-            if (o[i] == "" || o[i] < 0 || o[i] > 255) exit 1
-        }
-        if (o[1] == 0 || o[1] == 127 || o[1] >= 224) exit 1
-        exit 0
-    }'
+    case "$1" in
+        [0-9]*.[0-9]*.[0-9]*.[0-9]*)
+            IFS='.' read -r _a _b _c _d <<EOF
+$1
+EOF
+            for _o in "$_a" "$_b" "$_c" "$_d"; do
+                case "$_o" in ''|*[!0-9]*) return 1 ;; esac
+                [ "$_o" -ge 0 ] && [ "$_o" -le 255 ] || return 1
+            done
+            [ "$_a" -ne 0 ] && [ "$_a" -ne 127 ] && [ "$_a" -lt 224 ] || return 1
+            return 0
+            ;;
+        *) return 1 ;;
+    esac
 }
 
 is_netmask() {
@@ -342,29 +363,53 @@ emit_state_json() {
     rf_sgi=$(read_proc_wlan ShortCyclicPrefix || get_conf wlan0.conf ShortCyclicPrefix 0)
     rf_ska=$(read_proc_wlan StaKeepaliveTimeout || get_conf wlan0.conf StaKeepaliveTimeout 60000)
 
-    qos_en=$(get_kv_file "$JFFS/qos.conf" ENABLED 0)
-    qos_dn=$(get_kv_file "$JFFS/qos.conf" DOWN_KBPS 0)
-    qos_up=$(get_kv_file "$JFFS/qos.conf" UP_KBPS 0)
+    qos_en="0"; qos_dn="0"; qos_up="0"
+    if [ -r "$JFFS/qos.conf" ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            _wap_trim_into "$_v"; _v="$_WAP_T"
+            case "$_k" in
+                ENABLED) [ -n "$_v" ] && qos_en="$_v" ;;
+                DOWN_KBPS) [ -n "$_v" ] && qos_dn="$_v" ;;
+                UP_KBPS) [ -n "$_v" ] && qos_up="$_v" ;;
+            esac
+        done < "$JFFS/qos.conf"
+    fi
 
-    dd_en=$(get_kv_file "$JFFS/ddns.conf" ENABLED 0)
-    dd_pv=$(get_kv_file "$JFFS/ddns.conf" PROVIDER duckdns)
-    dd_hn=$(get_kv_file "$JFFS/ddns.conf" HOSTNAME "")
-    dd_un=$(get_kv_file "$JFFS/ddns.conf" USERNAME "")
-    dd_pw=$(get_kv_file "$JFFS/ddns.conf" PASSWORD "")
-    dd_tk=$(get_kv_file "$JFFS/ddns.conf" TOKEN "")
-    dd_cu=$(get_kv_file "$JFFS/ddns.conf" CUSTOM_URL "")
-    dd_iv=$(get_kv_file "$JFFS/ddns.conf" INTERVAL 600)
+    dd_en="0"; dd_pv="duckdns"; dd_hn=""; dd_un=""; dd_pw=""; dd_tk=""; dd_cu=""; dd_iv="600"
+    if [ -r "$JFFS/ddns.conf" ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            _wap_trim_into "$_v"; _v="$_WAP_T"
+            case "$_k" in
+                ENABLED) [ -n "$_v" ] && dd_en="$_v" ;;
+                PROVIDER) [ -n "$_v" ] && dd_pv="$_v" ;;
+                HOSTNAME) dd_hn="$_v" ;;
+                USERNAME) dd_un="$_v" ;;
+                PASSWORD) dd_pw="$_v" ;;
+                TOKEN) dd_tk="$_v" ;;
+                CUSTOM_URL) dd_cu="$_v" ;;
+                INTERVAL) [ -n "$_v" ] && dd_iv="$_v" ;;
+            esac
+        done < "$JFFS/ddns.conf"
+    fi
     dd_has_pw=0; [ -n "$dd_pw" ] && dd_has_pw=1
     dd_has_tk=0; [ -n "$dd_tk" ] && dd_has_tk=1
     dd_run=0; is_pidfile_alive /tmp/ddns_updater.pid && dd_run=1
     [ "$dd_run" = "0" ] && ps 2>/dev/null | grep -q '[d]dns_updater\.sh' && dd_run=1
     dd_st=$(cat /tmp/ddns.status 2>/dev/null || echo "")
 
-    wd_en=$(get_kv_file "$JFFS/watchdog.conf" ENABLED 0)
-    wd_tg=$(get_kv_file "$JFFS/watchdog.conf" TARGET 1.1.1.1)
-    wd_iv=$(get_kv_file "$JFFS/watchdog.conf" INTERVAL 60)
-    wd_mf=$(get_kv_file "$JFFS/watchdog.conf" MAX_FAIL 5)
-    wd_ac=$(get_kv_file "$JFFS/watchdog.conf" ACTION recover)
+    wd_en="0"; wd_tg="1.1.1.1"; wd_iv="60"; wd_mf="5"; wd_ac="recover"
+    if [ -r "$JFFS/watchdog.conf" ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            _wap_trim_into "$_v"; _v="$_WAP_T"
+            case "$_k" in
+                ENABLED) [ -n "$_v" ] && wd_en="$_v" ;;
+                TARGET) [ -n "$_v" ] && wd_tg="$_v" ;;
+                INTERVAL) [ -n "$_v" ] && wd_iv="$_v" ;;
+                MAX_FAIL) [ -n "$_v" ] && wd_mf="$_v" ;;
+                ACTION) [ -n "$_v" ] && wd_ac="$_v" ;;
+            esac
+        done < "$JFFS/watchdog.conf"
+    fi
     wd_run=0; is_pidfile_alive /tmp/net_watchdog.pid && wd_run=1
     [ "$wd_run" = "0" ] && ps 2>/dev/null | grep -q '[n]et_watchdog\.sh' && wd_run=1
     wd_log=$(cat /tmp/watchdog.log 2>/dev/null || echo "")
@@ -384,26 +429,44 @@ emit_state_json() {
     j_vlans=$(lines_to_json_array "$JFFS/vlan.conf")
     j_fwd=$(lines_to_json_array "$JFFS/portfwd.conf")
 
-    rt_mode=$(get_kv_file "$JFFS/router.conf" ROUTER_MODE bridge)
-    rt_proto=$(get_kv_file "$JFFS/router.conf" WAN_PROTO dhcp)
-    rt_wip=$(get_kv_file "$JFFS/router.conf" WAN_IP "")
-    rt_wmk=$(get_kv_file "$JFFS/router.conf" WAN_MASK 255.255.255.0)
-    rt_wgw=$(get_kv_file "$JFFS/router.conf" WAN_GW "")
-    rt_wd1=$(get_kv_file "$JFFS/router.conf" WAN_DNS1 1.1.1.1)
-    rt_wd2=$(get_kv_file "$JFFS/router.conf" WAN_DNS2 8.8.8.8)
-    rt_mtu=$(get_kv_file "$JFFS/router.conf" WAN_MTU 1500)
-    fw_spi=$(get_kv_file "$JFFS/router.conf" SPI 1)
-    fw_ping=$(get_kv_file "$JFFS/router.conf" WAN_PING 0)
-    fw_mgmt=$(get_kv_file "$JFFS/router.conf" WAN_MGMT 0)
-    fw_ssh=$(get_kv_file "$JFFS/router.conf" WAN_SSH 0)
-    fw_mss=$(get_kv_file "$JFFS/router.conf" TCPMSS 1)
-    fw_dmz=$(get_kv_file "$JFFS/router.conf" DMZ_IP "")
+    rt_mode="bridge"; rt_proto="dhcp"; rt_wip=""; rt_wmk="255.255.255.0"; rt_wgw=""
+    rt_wd1="1.1.1.1"; rt_wd2="8.8.8.8"; rt_mtu="1500"
+    fw_spi="1"; fw_ping="0"; fw_mgmt="0"; fw_ssh="0"; fw_mss="1"; fw_dmz=""
+    if [ -r "$JFFS/router.conf" ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            _wap_trim_into "$_v"; _v="$_WAP_T"
+            case "$_k" in
+                ROUTER_MODE) [ -n "$_v" ] && rt_mode="$_v" ;;
+                WAN_PROTO) [ -n "$_v" ] && rt_proto="$_v" ;;
+                WAN_IP) rt_wip="$_v" ;;
+                WAN_MASK) [ -n "$_v" ] && rt_wmk="$_v" ;;
+                WAN_GW) rt_wgw="$_v" ;;
+                WAN_DNS1) [ -n "$_v" ] && rt_wd1="$_v" ;;
+                WAN_DNS2) [ -n "$_v" ] && rt_wd2="$_v" ;;
+                WAN_MTU) [ -n "$_v" ] && rt_mtu="$_v" ;;
+                SPI) [ -n "$_v" ] && fw_spi="$_v" ;;
+                WAN_PING) [ -n "$_v" ] && fw_ping="$_v" ;;
+                WAN_MGMT) [ -n "$_v" ] && fw_mgmt="$_v" ;;
+                WAN_SSH) [ -n "$_v" ] && fw_ssh="$_v" ;;
+                TCPMSS) [ -n "$_v" ] && fw_mss="$_v" ;;
+                DMZ_IP) fw_dmz="$_v" ;;
+            esac
+        done < "$JFFS/router.conf"
+    fi
     [ "$rt_mode" = "wisp" ] && rt_wif="wlan0" || rt_wif="eth0"
     [ "$rt_mode" = "bridge" ] && rt_wif=""
-    lw_ip=$(get_kv_file /tmp/wan_status.conf WAN_IP "")
-    lw_mk=$(get_kv_file /tmp/wan_status.conf WAN_MASK "")
-    lw_gw=$(get_kv_file /tmp/wan_status.conf WAN_GW "")
-    lw_dn=$(get_kv_file /tmp/wan_status.conf WAN_DNS "")
+    lw_ip=""; lw_mk=""; lw_gw=""; lw_dn=""
+    if [ -r /tmp/wan_status.conf ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            _wap_trim_into "$_v"; _v="$_WAP_T"
+            case "$_k" in
+                WAN_IP) lw_ip="$_v" ;;
+                WAN_MASK) lw_mk="$_v" ;;
+                WAN_GW) lw_gw="$_v" ;;
+                WAN_DNS) lw_dn="$_v" ;;
+            esac
+        done < /tmp/wan_status.conf
+    fi
     if [ -n "$rt_wif" ]; then
         if_ip=$(ifconfig "$rt_wif" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -n 1)
         if_mk=$(ifconfig "$rt_wif" 2>/dev/null | sed -n 's/.*Mask:\([0-9.]*\).*/\1/p' | head -n 1)
@@ -437,49 +500,49 @@ emit_state_json() {
     json_header
     printf '{"status":"success",'
     printf '"opmode":{"network_type":"%s","bridge_mode":"%s","loop_breaking":"%s","mac_cloning_addr":"%s"},' \
-        "$(printf '%s' "$net_type" | json_esc)" "$(printf '%s' "$br_mode" | json_esc)" \
-        "$(printf '%s' "$loop_br" | json_esc)" "$(printf '%s' "$mac_clone" | json_esc)"
+        "$(jstr "$net_type")" "$(jstr "$br_mode")" \
+        "$(jstr "$loop_br")" "$(jstr "$mac_clone")"
     printf '"dhcp":{"enabled":"%s","start":"%s","end":"%s","subnet":"%s","lease_time":"%s","domain":"%s","dns1":"%s","dns2":"%s","running":%s,"static_leases":%s,"active_leases":%s},' \
-        "$(printf '%s' "$dhcp_en" | json_esc)" "$(printf '%s' "$dhcp_st" | json_esc)" \
-        "$(printf '%s' "$dhcp_end" | json_esc)" "$(printf '%s' "$dhcp_sub" | json_esc)" \
-        "$(printf '%s' "$dhcp_lt" | json_esc)" "$(printf '%s' "$dhcp_dom" | json_esc)" \
-        "$(printf '%s' "$dhcp_d1" | json_esc)" "$(printf '%s' "$dhcp_d2" | json_esc)" \
+        "$(jstr "$dhcp_en")" "$(jstr "$dhcp_st")" \
+        "$(jstr "$dhcp_end")" "$(jstr "$dhcp_sub")" \
+        "$(jstr "$dhcp_lt")" "$(jstr "$dhcp_dom")" \
+        "$(jstr "$dhcp_d1")" "$(jstr "$dhcp_d2")" \
         "$dhcp_run" "$j_static" "$j_active"
     printf '"acl":{"mode":"%s","raw":"%s"},' \
-        "$(printf '%s' "$acl_mode" | json_esc)" "$(printf '%s' "$acl_raw" | json_esc)"
+        "$(jstr "$acl_mode")" "$(jstr "$acl_raw")"
     printf '"rf":{"max_conn":"%s","beacon":"%s","dtim":"%s","rts":"%s","short_preamble":"%s","short_slot":"%s","stbc":"%s","short_gi":"%s","sta_ka_to":"%s"},' \
-        "$(printf '%s' "$rf_maxc" | json_esc)" "$(printf '%s' "$rf_bcn" | json_esc)" \
-        "$(printf '%s' "$rf_dtim" | json_esc)" "$(printf '%s' "$rf_rts" | json_esc)" \
-        "$(printf '%s' "$rf_sp" | json_esc)" "$(printf '%s' "$rf_ss" | json_esc)" \
-        "$(printf '%s' "$rf_stbc" | json_esc)" "$(printf '%s' "$rf_sgi" | json_esc)" \
-        "$(printf '%s' "$rf_ska" | json_esc)"
+        "$(jstr "$rf_maxc")" "$(jstr "$rf_bcn")" \
+        "$(jstr "$rf_dtim")" "$(jstr "$rf_rts")" \
+        "$(jstr "$rf_sp")" "$(jstr "$rf_ss")" \
+        "$(jstr "$rf_stbc")" "$(jstr "$rf_sgi")" \
+        "$(jstr "$rf_ska")"
     printf '"routes":%s,"vlans":%s,' "$j_routes" "$j_vlans"
     printf '"router":{"mode":"%s","wan_proto":"%s","wan_if":"%s","wan_ip":"%s","wan_mask":"%s","wan_gw":"%s","wan_dns1":"%s","wan_dns2":"%s","wan_mtu":"%s","spi":"%s","wan_ping":"%s","wan_mgmt":"%s","wan_ssh":"%s","tcpmss":"%s","dmz_ip":"%s","live_wan_ip":"%s","live_wan_mask":"%s","live_wan_gw":"%s","live_wan_dns":"%s","has_nat":%s,"conntrack_count":%s,"portfwd":%s},' \
-        "$(printf '%s' "$rt_mode" | json_esc)" "$(printf '%s' "$rt_proto" | json_esc)" \
-        "$(printf '%s' "$rt_wif" | json_esc)" "$(printf '%s' "$rt_wip" | json_esc)" \
-        "$(printf '%s' "$rt_wmk" | json_esc)" "$(printf '%s' "$rt_wgw" | json_esc)" \
-        "$(printf '%s' "$rt_wd1" | json_esc)" "$(printf '%s' "$rt_wd2" | json_esc)" \
-        "$(printf '%s' "$rt_mtu" | json_esc)" "$(printf '%s' "$fw_spi" | json_esc)" \
-        "$(printf '%s' "$fw_ping" | json_esc)" "$(printf '%s' "$fw_mgmt" | json_esc)" \
-        "$(printf '%s' "$fw_ssh" | json_esc)" "$(printf '%s' "$fw_mss" | json_esc)" \
-        "$(printf '%s' "$fw_dmz" | json_esc)" "$(printf '%s' "$lw_ip" | json_esc)" \
-        "$(printf '%s' "$lw_mk" | json_esc)" "$(printf '%s' "$lw_gw" | json_esc)" \
-        "$(printf '%s' "$lw_dn" | json_esc)" "$has_nat" "$ct_cnt" "$j_fwd"
+        "$(jstr "$rt_mode")" "$(jstr "$rt_proto")" \
+        "$(jstr "$rt_wif")" "$(jstr "$rt_wip")" \
+        "$(jstr "$rt_wmk")" "$(jstr "$rt_wgw")" \
+        "$(jstr "$rt_wd1")" "$(jstr "$rt_wd2")" \
+        "$(jstr "$rt_mtu")" "$(jstr "$fw_spi")" \
+        "$(jstr "$fw_ping")" "$(jstr "$fw_mgmt")" \
+        "$(jstr "$fw_ssh")" "$(jstr "$fw_mss")" \
+        "$(jstr "$fw_dmz")" "$(jstr "$lw_ip")" \
+        "$(jstr "$lw_mk")" "$(jstr "$lw_gw")" \
+        "$(jstr "$lw_dn")" "$has_nat" "$ct_cnt" "$j_fwd"
     printf '"qos":{"enabled":"%s","down_kbps":"%s","up_kbps":"%s"},' \
-        "$(printf '%s' "$qos_en" | json_esc)" "$(printf '%s' "$qos_dn" | json_esc)" "$(printf '%s' "$qos_up" | json_esc)"
+        "$(jstr "$qos_en")" "$(jstr "$qos_dn")" "$(jstr "$qos_up")"
     printf '"ddns":{"enabled":"%s","provider":"%s","hostname":"%s","username":"%s","has_pass":%s,"has_token":%s,"custom_url":"%s","interval":"%s","running":%s,"status":"%s"},' \
-        "$(printf '%s' "$dd_en" | json_esc)" "$(printf '%s' "$dd_pv" | json_esc)" \
-        "$(printf '%s' "$dd_hn" | json_esc)" "$(printf '%s' "$dd_un" | json_esc)" \
-        "$dd_has_pw" "$dd_has_tk" "$(printf '%s' "$dd_cu" | json_esc)" \
-        "$(printf '%s' "$dd_iv" | json_esc)" "$dd_run" "$(printf '%s' "$dd_st" | json_esc)"
+        "$(jstr "$dd_en")" "$(jstr "$dd_pv")" \
+        "$(jstr "$dd_hn")" "$(jstr "$dd_un")" \
+        "$dd_has_pw" "$dd_has_tk" "$(jstr "$dd_cu")" \
+        "$(jstr "$dd_iv")" "$dd_run" "$(jstr "$dd_st")"
     printf '"watchdog":{"enabled":"%s","target":"%s","interval":"%s","max_fail":"%s","action":"%s","running":%s,"log":"%s"},' \
-        "$(printf '%s' "$wd_en" | json_esc)" "$(printf '%s' "$wd_tg" | json_esc)" \
-        "$(printf '%s' "$wd_iv" | json_esc)" "$(printf '%s' "$wd_mf" | json_esc)" \
-        "$(printf '%s' "$wd_ac" | json_esc)" "$wd_run" "$(printf '%s' "$wd_log" | json_esc)"
+        "$(jstr "$wd_en")" "$(jstr "$wd_tg")" \
+        "$(jstr "$wd_iv")" "$(jstr "$wd_mf")" \
+        "$(jstr "$wd_ac")" "$wd_run" "$(jstr "$wd_log")"
     printf '"system":{"tz":"%s","now":"%s","timesync_log":"%s","led_night":"%s","has_vlan_mod":%s,"ssh_keys":"%s","rc_local":"%s"}}\n' \
-        "$(printf '%s' "$tz_val" | json_esc)" "$(printf '%s' "$now_str" | json_esc)" \
-        "$(printf '%s' "$ts_log" | json_esc)" "$(printf '%s' "$led_night" | json_esc)" \
-        "$has_vlan" "$(printf '%s' "$ssh_keys" | json_esc)" "$(printf '%s' "$rc_local" | json_esc)"
+        "$(jstr "$tz_val")" "$(jstr "$now_str")" \
+        "$(jstr "$ts_log")" "$(jstr "$led_night")" \
+        "$has_vlan" "$(jstr "$ssh_keys")" "$(jstr "$rc_local")"
 }
 
 QUERY="${QUERY_STRING}"
@@ -536,8 +599,16 @@ for kv in $QUERY; do
     k="${kv%%=*}"
     v="${kv#*=}"
     [ "$k" = "$kv" ] && v=""
-    dv=$(url_decode "$v" | tr -d '\r\000')
-    sl=$(printf '%s' "$dv" | tr -d '\n')
+    case "$v" in
+        *[%+]*)
+            dv=$(url_decode "$v" | tr -d '\r\000')
+            sl=$(printf '%s' "$dv" | tr -d '\n')
+            ;;
+        *)
+            dv="${v%${_WAP_CR}}"
+            sl="$dv"
+            ;;
+    esac
     case "$k" in
         action) P_ACTION="$sl" ;;
         cmd) P_CMD="$sl" ;;
@@ -669,12 +740,12 @@ case "$P_ACTION" in
         lock_cfg
         ensure_jffs_conf sys.conf
         ensure_jffs_conf wlan0.conf
-        set_conf_kv "$JFFS/sys.conf" BridgeMode "$P_BR_MODE"
-        set_conf_kv "$JFFS/sys.conf" MacCloningAddr "$P_MAC_CLONE"
-        set_conf_kv "$JFFS/sys.conf" LoopBreakingEnabled "$P_LOOP"
-        set_conf_kv "$JFFS/wlan0.conf" network_type "$P_NET_TYPE"
-        set_conf_kv "$JFFS/wlan0.conf" BridgeMode "$P_BR_MODE"
-        set_conf_kv "$JFFS/wlan0.conf" LoopBreakingEnabled "$P_LOOP"
+        set_conf_kv "$JFFS/sys.conf" BridgeMode "$P_BR_MODE" || { unlock_cfg; json_error "Failed saving sys.conf"; }
+        set_conf_kv "$JFFS/sys.conf" MacCloningAddr "$P_MAC_CLONE" || { unlock_cfg; json_error "Failed saving sys.conf"; }
+        set_conf_kv "$JFFS/sys.conf" LoopBreakingEnabled "$P_LOOP" || { unlock_cfg; json_error "Failed saving sys.conf"; }
+        set_conf_kv "$JFFS/wlan0.conf" network_type "$P_NET_TYPE" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+        set_conf_kv "$JFFS/wlan0.conf" BridgeMode "$P_BR_MODE" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+        set_conf_kv "$JFFS/wlan0.conf" LoopBreakingEnabled "$P_LOOP" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
         sync_sys_and_wlan
         unlock_cfg
         need_reboot=0
@@ -797,7 +868,7 @@ case "$P_ACTION" in
                     killall udhcpc 2>/dev/null || true
                     ifconfig br0 "$P_IP" netmask "$P_SUBNET" 2>/dev/null || true
                     if [ -n "$P_GW" ] && [ "$P_GW" != "$P_IP" ] && [ "$P_GW" != "0.0.0.0" ]; then
-                        route del default >/dev/null 2>&1 || true
+                        while route del default >/dev/null 2>&1; do :; done
                         route add default gw "$P_GW" dev br0 >/dev/null 2>&1 || true
                     fi
                     /bin/router_apply.sh dhcp >/dev/null 2>&1 || true
@@ -882,6 +953,10 @@ case "$P_ACTION" in
         ;;
 
     wan_action)
+        case "$P_CMD" in
+            renew|release) ;;
+            *) json_error "Invalid WAN DHCP command" ;;
+        esac
         if [ -f /tmp/wan_udhcpc.pid ]; then
             wpid=$(cat /tmp/wan_udhcpc.pid 2>/dev/null)
             case "$wpid" in
@@ -890,7 +965,6 @@ case "$P_ACTION" in
                     case "$P_CMD" in
                         renew) kill -USR1 "$wpid" 2>/dev/null || true ;;
                         release) kill -USR2 "$wpid" 2>/dev/null || true ;;
-                        *) json_error "Invalid WAN DHCP command" ;;
                     esac
                     ;;
             esac

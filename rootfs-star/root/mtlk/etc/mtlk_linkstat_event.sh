@@ -16,6 +16,20 @@ stop_dhcp_timer() {
 	fi
 }
 
+signal_force_ethpc() {
+	if [ -r /var/run/force_ethpc_renew_ip ]; then
+		fpid=$(cat /var/run/force_ethpc_renew_ip 2>/dev/null)
+		case "$fpid" in
+			''|*[!0-9]*)
+				killall -USR1 force_ethpc_renew_ip 2>/dev/null || true
+				;;
+			*)
+				kill -USR1 "$fpid" 2>/dev/null || killall -USR1 force_ethpc_renew_ip 2>/dev/null || true
+				;;
+		esac
+	fi
+}
+
 if [ "$1" = 'w1' ]
 then
 	logger -t linkstat "Wireless Link is UP" 2>/dev/null || true
@@ -47,7 +61,7 @@ then
 		else
 			if [ -e /var/run/force_ethpc_renew_ip ]
 			then
-				killall -SIGUSR1 force_ethpc_renew_ip 2>/dev/null || true
+				signal_force_ethpc
 			fi
 			if [ "$EthDownUp" = "1" ]
 			then
@@ -71,7 +85,7 @@ then
 	stop_dhcp_timer
 	if [ -e /var/run/force_ethpc_renew_ip ]
 	then
-		killall -SIGUSR1 force_ethpc_renew_ip 2>/dev/null || true
+		signal_force_ethpc
 	fi
 	exit 0
 fi

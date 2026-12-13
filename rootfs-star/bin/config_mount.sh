@@ -101,6 +101,9 @@ then
 fi
 
 if [ "$RESTORE_DEFAULTS" = "0" ]; then
+	for _secf in "$CONFIG_MNT/sys.conf" "$CONFIG_MNT/wlan0.conf" "$CONFIG_MNT/hostapd0.conf" "$CONFIG_MNT/wpa_supplicant0.conf"; do
+		[ -f "$_secf" ] && chmod 600 "$_secf" 2>/dev/null || true
+	done
 	INIT_HASH=$(calc_config_hash)
 	[ -n "$INIT_HASH" ] && printf '%s\n' "$INIT_HASH" > "$CONFIG_HASH_FILE" 2>/dev/null || true
 else

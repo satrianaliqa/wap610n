@@ -62,6 +62,7 @@ if [ "$1" = "--once" ]; then
 		exit 0
 	fi
 	trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' 0
+	trap 'rmdir "$LOCK_DIR" 2>/dev/null || true; exit 130' 1 2 15
 	if try_http_date 1.1.1.1 80 || try_http_date connectivitycheck.gstatic.com 80; then
 		echo "synced: $(date -u 2>/dev/null)" > "$LOG_FILE"
 		exit 0

@@ -38,7 +38,7 @@ show_header() {
     echo -e "${CYAN}=============================================================================${RESET}"
     echo -e "  ${BOLD}CISCO LINKSYS WAP610N / WET610N - SYSTEM DIRECTORY & COMMAND MANUAL${RESET}"
     echo -e "${CYAN}=============================================================================${RESET}"
-    echo -e "  ${YELLOW}SoC:${RESET} Cavium CNS2132 (ARM922T @ 200 MHz)  ${YELLOW}RAM:${RESET} 32 MB  ${YELLOW}Flash:${RESET} 4 MB Parallel NOR"
+    echo -e "  ${YELLOW}SoC:${RESET} Cavium/Star STR9100 (FA526 @ 200 MHz) ${YELLOW}RAM:${RESET} 32 MB  ${YELLOW}Flash:${RESET} 4 MB Parallel NOR"
     echo -e "  ${YELLOW}OS:${RESET}  Linux 2.6.16-star (uClibc 0.9.29)    ${YELLOW}Radio:${RESET} Metalink 802.11a/b/g/n (MTLK)"
     echo -e "${CYAN}-----------------------------------------------------------------------------${RESET}"
 }
@@ -47,12 +47,11 @@ show_wifi() {
     echo -e "${GREEN}[+] 📡 WIRELESS & 802.11n RADIO (Metalink Subsystem):${RESET}"
     echo -e "    ${BOLD}iwconfig${RESET}              - View/configure SSID, channel, txpower, rate, operating mode"
     echo -e "    ${BOLD}iwpriv${RESET}                - Metalink low-level wireless private ioctls & registers"
-    echo -e "    ${BOLD}mtlk_sysinfo.sh -v${RESET}    - Detailed RF stats, link quality, client MAC & frame counters"
-    echo -e "    ${BOLD}etherdump${RESET}             - Real-time frame & packet sniffer on wlan0 and eth0"
-    echo -e "    ${BOLD}wpa_cli${RESET}               - Interactive command-line client for WPA/WPA2 daemon"
-    echo -e "    ${BOLD}wpa_passphrase${RESET}        - Generate 256-bit PSK hex hash from SSID and passphrase"
-    echo -e "    ${BOLD}hostapd_cli${RESET}           - Wi-Fi Protected Setup (WPS) and AP supervisor control"
-    echo -e "    ${BOLD}mtlk_carrier_detect.sh${RESET}- RF carrier sense, interference & clear channel assessment"
+    echo -e "    ${BOLD}/root/mtlk/etc/mtlk_sysinfo.sh -v${RESET}    - RF stats, link quality, client MAC & counters"
+    echo -e "    ${BOLD}etherdump${RESET}                            - Real-time frame & packet sniffer on wlan0/eth0"
+    echo -e "    ${BOLD}/root/mtlk/etc/wpa_cli${RESET}               - Interactive client for wpa_supplicant"
+    echo -e "    ${BOLD}/root/mtlk/etc/wpa_passphrase${RESET}        - Generate 256-bit PSK hex hash from SSID/passphrase"
+    echo -e "    ${BOLD}/root/mtlk/etc/mtlk_carrier_detect.sh${RESET}- RF/Ethernet carrier sense & link monitor"
     echo ""
 }
 
@@ -75,7 +74,7 @@ show_remote() {
     echo -e "${MAGENTA}[+] 🔒 REMOTE ACCESS & SUPERVISION DAEMONS:${RESET}"
     echo -e "    ${BOLD}ssh / dbclient${RESET}        - SSH client & reverse port forwarding (${BOLD}ssh -R 2222:localhost:22 user@host${RESET})"
     echo -e "    ${BOLD}dropbear${RESET}              - Hardened Dropbear SSH server running on Port 22"
-    echo -e "    ${BOLD}telnet / telnetd${RESET}      - Lightweight Telnet client and background daemon on Port 23"
+    echo -e "    ${BOLD}telnetd${RESET}               - Lightweight Telnet background daemon on Port 23"
     echo -e "    ${BOLD}passwd${RESET}                - Update root authentication password"
     echo ""
 }

@@ -43,10 +43,10 @@ get_param() {
 	key="$1"
 	val=""
 	if [ -f "$CONFIG_FILE" ]; then
-		val=$(awk -v k="$key" '$0 ~ "^[ \t]*" k "[ \t]*=" { idx=index($0,"="); s=substr($0,idx+1); sub(/^ ?/,"",s); sub(/\r$/,"",s); print s; exit }' "$CONFIG_FILE" 2>/dev/null)
+		val=$(awk -v k="$key" '$0 ~ "^[ \t]*" k "[ \t]*=" { idx=index($0,"="); s=substr($0,idx+1); sub(/^ ?/,"",s); sub(/\r$/,"",s); last=s; found=1 } END { if (found) print last }' "$CONFIG_FILE" 2>/dev/null)
 	fi
 	if [ -z "$val" ] && [ -f "$SYS_CONFIG_FILE" ]; then
-		val=$(awk -v k="$key" '$0 ~ "^[ \t]*" k "[ \t]*=" { idx=index($0,"="); s=substr($0,idx+1); sub(/^ ?/,"",s); sub(/\r$/,"",s); print s; exit }' "$SYS_CONFIG_FILE" 2>/dev/null)
+		val=$(awk -v k="$key" '$0 ~ "^[ \t]*" k "[ \t]*=" { idx=index($0,"="); s=substr($0,idx+1); sub(/^ ?/,"",s); sub(/\r$/,"",s); last=s; found=1 } END { if (found) print last }' "$SYS_CONFIG_FILE" 2>/dev/null)
 	fi
 	printf '%s' "$val"
 }

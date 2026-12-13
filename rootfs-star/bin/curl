@@ -40,11 +40,16 @@ usage() {
     exit 1
 }
 
-# Base64 encoder in pure AWK (reads payload via stdin, safe for any bytes/backslashes)
+# Base64 encoder: use BusyBox native uuencode -m (C speed), fallback to precomputed AWK table
 b64_encode() {
+    if command -v uuencode >/dev/null 2>&1; then
+        printf "%s" "$1" | uuencode -m - 2>/dev/null | sed '1d;$d' | tr -d '\r\n'
+        return
+    fi
     printf "%s" "$1" | awk '
     BEGIN {
         b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        for (i = 0; i < 256; i++) ord_map[sprintf("%c", i)] = i
         s = ""
         first = 1
     }
@@ -55,9 +60,9 @@ b64_encode() {
     END {
         len = length(s); res = ""
         for (i = 1; i <= len; i += 3) {
-            c1 = ord(substr(s, i, 1))
-            c2 = (i+1 <= len) ? ord(substr(s, i+1, 1)) : 0
-            c3 = (i+2 <= len) ? ord(substr(s, i+2, 1)) : 0
+            c1 = ord_map[substr(s, i, 1)] + 0
+            c2 = (i+1 <= len) ? (ord_map[substr(s, i+1, 1)] + 0) : 0
+            c3 = (i+2 <= len) ? (ord_map[substr(s, i+2, 1)] + 0) : 0
             n = c1 * 65536 + c2 * 256 + c3
             e1 = int(n / 262144) % 64; e2 = int(n / 4096) % 64
             e3 = int(n / 64) % 64; e4 = n % 64
@@ -66,18 +71,28 @@ b64_encode() {
             if (i+2 <= len) res = res substr(b64, e4+1, 1); else res = res "="
         }
         print res
-    }
-    function ord(c, i) {
-        for (i=0; i<256; i++) { if (sprintf("%c", i) == c) return i }
-        return 0
     }'
 }
 
 # Parse CLI options
 while [ $# -gt 0 ]; do
     case "$1" in
-        -s|--silent)
+        -s|--silent|-sS|-Ss|-sf|-fs|-sSf|-fsS)
             SILENT=1
+            shift
+            ;;
+        -S|--show-error|-f|--fail)
+            shift
+            ;;
+        -sL|-Ls)
+            SILENT=1
+            FOLLOW_REDIRECT=1
+            shift
+            ;;
+        -sI|-Is)
+            SILENT=1
+            HEAD_ONLY=1
+            METHOD="HEAD"
             shift
             ;;
         -v|--verbose)
@@ -114,7 +129,20 @@ while [ $# -gt 0 ]; do
             case "$2" in
                 [Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Tt][Yy][Pp][Ee]:*)
                     ct="${2#*:}"
-                    CONTENT_TYPE=$(echo "$ct" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+                    _tab=$(printf '\t')
+                    while :; do
+                        case "$ct" in
+                            " "*|${_tab}*) ct="${ct#[ ${_tab}]}" ;;
+                            *) break ;;
+                        esac
+                    done
+                    while :; do
+                        case "$ct" in
+                            *" "|*${_tab}) ct="${ct%[ ${_tab}]}" ;;
+                            *) break ;;
+                        esac
+                    done
+                    CONTENT_TYPE="$ct"
                     ;;
                 *)
                     CUSTOM_HEADERS="${CUSTOM_HEADERS}$2${NL}"
@@ -212,26 +240,35 @@ if [ "$OUTFILE" = "__REMOTE__" ] || [ "$OUT_FILE" = "__REMOTE__" ]; then
     OUT_FILE="$fname"
 fi
 
-# Check if we can fast-path standard GET with wget
+# Check if we can fast-path standard GET with BusyBox wget (native C, ~10x faster than ash+nc)
 if [ "$METHOD" = "GET" ] && [ "$HAS_DATA" -eq 0 ] && [ "$INCLUDE_HDR" -eq 0 ] && [ "$HEAD_ONLY" -eq 0 ] && \
-   [ "$FOLLOW_REDIRECT" -eq 0 ] && [ -z "$CUSTOM_HEADERS" ] && [ -z "$AUTH" ] && [ -z "$AUTH_USER" ] && \
-   { [ "$USER_AGENT" = "curl/7.68.0 (wap610n)" ] || [ "$USER_AGENT" = "curl/7.wap610n-ash" ]; }; then
+   [ "$VERBOSE" -eq 0 ] && [ -z "$CUSTOM_HEADERS" ] && [ -z "$TIMEOUT" ]; then
+    CAN_WGET=1
     FINAL_URL="$URL"
-    TARGET_OUT="${OUT_FILE:-$OUTFILE}"
-    if [ "$SILENT" -eq 1 ]; then
-        if [ -n "$TARGET_OUT" ] && [ "$TARGET_OUT" != "-" ]; then
-            wget -q -O "$TARGET_OUT" "$FINAL_URL"
-        else
-            wget -q -O - "$FINAL_URL"
-        fi
-    else
-        if [ -n "$TARGET_OUT" ] && [ "$TARGET_OUT" != "-" ]; then
-            wget -O "$TARGET_OUT" "$FINAL_URL"
-        else
-            wget -O - "$FINAL_URL"
-        fi
+    if [ -n "$AUTH" ]; then
+        _auth_host="${URL#http://}"
+        _auth_host="${_auth_host%%/*}"
+        _atab=$(printf '\t')
+        case "$AUTH" in
+            *[@/?#]*|*" "*|*${_atab}*) CAN_WGET=0 ;;
+            *)
+                case "$_auth_host" in
+                    *@*) CAN_WGET=0 ;;
+                    *) FINAL_URL="http://${AUTH}@${URL#http://}" ;;
+                esac
+                ;;
+        esac
     fi
-    exit $?
+    if [ "$CAN_WGET" -eq 1 ]; then
+        TARGET_OUT="${OUT_FILE:-$OUTFILE}"
+        [ -z "$TARGET_OUT" ] && TARGET_OUT="-"
+        if [ "$SILENT" -eq 1 ]; then
+            wget -q -U "$USER_AGENT" -O "$TARGET_OUT" "$FINAL_URL"
+        else
+            wget -U "$USER_AGENT" -O "$TARGET_OUT" "$FINAL_URL"
+        fi
+        exit $?
+    fi
 fi
 
 # Build Basic Auth header if requested
@@ -259,6 +296,16 @@ parse_url() {
         *\?*)
             path="/?${hostport#*\?}"
             hostport="${hostport%%\?*}"
+            ;;
+    esac
+    case "$hostport" in
+        *@*)
+            url_auth="${hostport%@*}"
+            hostport="${hostport##*@}"
+            if [ -z "$AUTH_HDR" ] && [ -n "$url_auth" ]; then
+                b64_str=$(b64_encode "$url_auth")
+                AUTH_HDR="Authorization: Basic $b64_str"
+            fi
             ;;
     esac
     case "$hostport" in

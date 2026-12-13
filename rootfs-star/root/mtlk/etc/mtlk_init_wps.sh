@@ -175,8 +175,8 @@ DEVICE_NAME=`get_env_param device_name 2>/dev/null | tr -d '\r'`
 SERIAL_NUMBER="000"
 
 # Use defined UUID, otherwise use a default
-UUID_STORED=`grep "^UUID *= *" ${WSC_CONF_FILE}`
-if [ ! $UUID_STORED ]; then UUID_STORED="UUID=00000000-0000-0000-0000-000000000000"; fi
+UUID_STORED=$(grep "^UUID *= *" "${WSC_CONF_FILE}" 2>/dev/null | tail -n 1)
+if [ -z "$UUID_STORED" ]; then UUID_STORED="UUID=00000000-0000-0000-0000-000000000000"; fi
 
 ##***** helper functions *****/
 
@@ -270,34 +270,34 @@ DEVICE_NAME=$DEVICE_NAME
 " > ${WSC_CONF_FILE}
 
 
-if [ $DEVICE_PIN != 0 ]
+if [ -n "$DEVICE_PIN" ] && [ "$DEVICE_PIN" != "0" ]
 then
 	echo "	DEVICE_PIN=$DEVICE_PIN" >> ${WSC_CONF_FILE}
 fi
 #set network key for wpa
-if [ "$NW_KEY" ]
+if [ -n "$NW_KEY" ]
 then
 	echo "	NW_KEY=$NW_KEY" >> ${WSC_CONF_FILE}
 fi
 #set network keys for wep
-if [ $NW_KEY0 ]
+if [ -n "$NW_KEY0" ]
 then
 	echo "	NW_KEY=$NW_KEY0" >> ${WSC_CONF_FILE}
 fi
-if [ $NW_KEY1 ]
+if [ -n "$NW_KEY1" ]
 then
 	echo "	NW_KEY=$NW_KEY1" >> ${WSC_CONF_FILE}
 fi
-if [ $NW_KEY2 ]
+if [ -n "$NW_KEY2" ]
 then
 	echo "	NW_KEY=$NW_KEY2" >> ${WSC_CONF_FILE}
 fi
-if [ $NW_KEY3 ]
+if [ -n "$NW_KEY3" ]
 then
 	echo "	NW_KEY=$NW_KEY3" >> ${WSC_CONF_FILE}
 fi
 
-if [ $SUPPLICANT_PARAMS_WC != 1 ]
+if [ -n "$SUPPLICANT_PARAMS_WC" ] && [ "$SUPPLICANT_PARAMS_WC" != "1" ]
 then
 	echo "	SUPPLICANT_PARAMS=$SUPPLICANT_PARAMS" >> ${WSC_CONF_FILE}
 fi

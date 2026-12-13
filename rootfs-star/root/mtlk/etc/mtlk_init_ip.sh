@@ -1,28 +1,29 @@
 #!/bin/sh
 DIAG_LOG=/bin/diag_log.sh
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 # This is the script that configures all the LAN interfaces.
 # It places all the interfaces under a bridge named br0.
 
-# Read the networking params from sys.conf:
+# Read the networking params from sys.conf (last matching key wins):
 if [ -z "$IP_LAN" ]
 then
-	IP_LAN=`awk -F "=" '/^ip_lan/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
+	IP_LAN=$(wap_conf_get_file /tmp/sys.conf ip_lan "")
 fi
 
 if [ -z "$IP_NETMASK" ]
 then
-	IP_NETMASK=`awk -F "=" '/^subnet_lan/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
+	IP_NETMASK=$(wap_conf_get_file /tmp/sys.conf subnet_lan "")
 fi
 
 if [ -z "$MAC_LAN" ]
 then
-	MAC_LAN=`awk -F "=" '/^mac_lan/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
+	MAC_LAN=$(wap_conf_get_file /tmp/sys.conf mac_lan "")
 fi
 
-IP_CONFIG_METHOD=`awk -F "=" '/^ip_config_method/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf 2>/dev/null`
-DEFAULT_GW=`awk -F "=" '/^default_gw/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf 2>/dev/null`
-DNS1=`awk -F "=" '/^DHCPDDNS1/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf 2>/dev/null`
-DNS2=`awk -F "=" '/^DHCPDDNS2/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf 2>/dev/null`
+IP_CONFIG_METHOD=$(wap_conf_get_file /tmp/sys.conf ip_config_method "")
+DEFAULT_GW=$(wap_conf_get_file /tmp/sys.conf default_gw "")
+DNS1=$(wap_conf_get_file /tmp/sys.conf DHCPDDNS1 "")
+DNS2=$(wap_conf_get_file /tmp/sys.conf DHCPDDNS2 "")
 
 # If the MAC address of the ETH interface is pre-defined in boot environment sector, use this value
 if [ -e /bin/get_env_param ]

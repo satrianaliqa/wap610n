@@ -15,7 +15,9 @@ read_cpu_ticks() {
 }
 
 show_header() {
-	clear 2>/dev/null || printf "\033[H\033[J"
+	if [ -t 1 ]; then
+		clear 2>/dev/null || printf "\033[H\033[J"
+	fi
 	echo "================================================================================"
 	echo " 📡 WAP610N System & Process Resource Monitor (sysmon)"
 	echo "================================================================================"
@@ -66,6 +68,7 @@ show_system_summary() {
 	MEM_CACH=${4:-0}
 	MEM_SLAB=${5:-0}
 	MEM_USED=$((MEM_TOT - MEM_FREE - MEM_BUF - MEM_CACH))
+	[ "$MEM_USED" -lt 0 ] && MEM_USED=0
 	
 	if [ "$MEM_TOT" -gt 0 ]; then
 		PCT_USED=$(( (MEM_USED * 100) / MEM_TOT ))
@@ -89,7 +92,7 @@ show_top_processes() {
 	echo "--------------------------------------------------------------------------------"
 	# Use BusyBox top in batch mode for exact per-process CPU & RAM
 	if command -v top >/dev/null 2>&1; then
-		top -b -n 1 2>/dev/null | head -n 25 | tail -n +5
+		top -b -n 1 2>/dev/null | head -n 25 | tail -n +4
 	else
 		ps 2>/dev/null
 	fi
@@ -105,26 +108,35 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		-l|--loop)
 			LOOP=1
-			if [ -n "$2" ] && echo "$2" | grep -q '^[0-9]\+$'; then
-				INTERVAL="$2"
-				shift
-			fi
+			case "$2" in
+				''|0|*[!0-9]*) ;;
+				*)
+					INTERVAL="$2"
+					shift
+					;;
+			esac
 			;;
 		-d)
-			if [ -n "$2" ] && echo "$2" | grep -q '^[0-9]\+$'; then
-				INTERVAL="$2"
-				shift
-			fi
+			case "$2" in
+				''|0|*[!0-9]*) ;;
+				*)
+					INTERVAL="$2"
+					shift
+					;;
+			esac
 			LOOP=1
 			;;
 		-c)
 			LOOP=1
 			;;
 		-n)
-			if [ -n "$2" ] && echo "$2" | grep -q '^[0-9]\+$'; then
-				COUNT="$2"
-				shift
-			fi
+			case "$2" in
+				''|0|*[!0-9]*) ;;
+				*)
+					COUNT="$2"
+					shift
+					;;
+			esac
 			;;
 		-h|--help)
 			echo "Usage: sysmon [options]"

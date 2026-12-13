@@ -6,27 +6,10 @@ SSH_PID_FILE="/tmp/sshj_ssh.pid"
 LOG_FILE="/tmp/sshj_tunnel.log"
 LOCK_DIR="/tmp/sshj_tunnel.lock"
 KNOWN_HOSTS_PERSIST="/mnt/jffs2/dropbear/known_hosts"
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
 get_conf_val() {
-	key="$1"
-	for conf in /mnt/jffs2/sys.conf /tmp/sys.conf; do
-		if [ -f "$conf" ]; then
-			val=$(awk -v k="$key" '
-				$0 ~ "^[ \t]*" k "[ \t]*=" {
-					idx = index($0, "=")
-					v = substr($0, idx + 1)
-					sub(/^[ \t]+/, "", v)
-					sub(/[ \t\r]+$/, "", v)
-					print v
-				}
-			' "$conf" 2>/dev/null | tail -n 1)
-			if [ -n "$val" ]; then
-				printf '%s' "$val"
-				return 0
-			fi
-		fi
-	done
-	return 1
+	wap_sysconf_get "$1" ""
 }
 
 is_valid_ident() {
@@ -142,6 +125,7 @@ acquire_lock() {
 	done
 	echo "$$" > "$LOCK_DIR/pid" 2>/dev/null || true
 	trap 'release_lock' 0
+	trap 'release_lock; exit 130' 1 2 15
 	return 0
 }
 

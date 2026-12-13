@@ -34,19 +34,24 @@ then
 	if [ "$CONFIG_COMMAND_RET" = "200" ] && [ "$valid_cc" = "1" ]
 	then
 		echo "$COUNTRY_CODE" > /proc/sys/dev/mtlk/wlan0/Country
-		grep -v '^[ \t]*Country[ \t]*=' "$WLAN_TMP" | grep -v '^[ \t]*EEPROMCountryValid[ \t]*=' > /tmp/tmpwlan.conf
-		echo "Country = $COUNTRY_CODE" >> /tmp/tmpwlan.conf
-		echo "EEPROMCountryValid = 1" >> /tmp/tmpwlan.conf
+		awk '!/^[ \t]*(Country|EEPROMCountryValid)[ \t]*=/' "$WLAN_TMP" > /tmp/tmpwlan.conf.$$ 2>/dev/null
+		echo "Country = $COUNTRY_CODE" >> /tmp/tmpwlan.conf.$$
+		echo "EEPROMCountryValid = 1" >> /tmp/tmpwlan.conf.$$
 	else
-		grep -v '^[ \t]*EEPROMCountryValid[ \t]*=' "$WLAN_TMP" > /tmp/tmpwlan.conf
-		echo "EEPROMCountryValid = 0" >> /tmp/tmpwlan.conf
+		awk '!/^[ \t]*EEPROMCountryValid[ \t]*=/' "$WLAN_TMP" > /tmp/tmpwlan.conf.$$ 2>/dev/null
+		echo "EEPROMCountryValid = 0" >> /tmp/tmpwlan.conf.$$
 	fi
-	if [ -s /tmp/tmpwlan.conf ]; then
-		[ -x /bin/config_lock.sh ] && /bin/config_lock.sh >/dev/null 2>&1 || true
-		cp -f /tmp/tmpwlan.conf "$WLAN_MAIN" 2>/dev/null && mv -f /tmp/tmpwlan.conf "$WLAN_TMP" 2>/dev/null
-		[ -x /bin/config_unlock.sh ] && /bin/config_unlock.sh >/dev/null 2>&1 || true
+	if [ -s /tmp/tmpwlan.conf.$$ ]; then
+		_CC_LOCKED=0
+		if [ -x /bin/config_lock.sh ] && /bin/config_lock.sh $$ >/dev/null 2>&1; then
+			_CC_LOCKED=1
+		fi
+		cp -f /tmp/tmpwlan.conf.$$ "$WLAN_MAIN" 2>/dev/null && mv -f /tmp/tmpwlan.conf.$$ "$WLAN_TMP" 2>/dev/null
+		if [ "$_CC_LOCKED" = "1" ] && [ -x /bin/config_unlock.sh ]; then
+			/bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+		fi
 	fi
-	rm -f /tmp/tmpwlan.conf 2>/dev/null || true
+	rm -f /tmp/tmpwlan.conf.$$ 2>/dev/null || true
 	
 	# Files will be saved only once in init process, Flag will down by the mtlk_init.sh
 	if [ ! -e /tmp/NeedSave.txt ]

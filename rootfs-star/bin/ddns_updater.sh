@@ -15,8 +15,9 @@ read_conf() {
     CUSTOM_URL=""
     INTERVAL="600"
     [ -f "$CONF_FILE" ] || return 1
-    while IFS='=' read -r k v; do
-        v=$(printf '%s' "$v" | tr -d '\r\n')
+    _cr=$(printf '\r')
+    while IFS='=' read -r k v || [ -n "$k" ]; do
+        v="${v%${_cr}}"
         case "$k" in
             ENABLED) ENABLED="$v" ;;
             PROVIDER) PROVIDER="$v" ;;
@@ -61,7 +62,7 @@ run_once() {
                 echo "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null) | duckdns | invalid host/token" > "$STATUS_FILE"
                 return 1
             fi
-            url="https://www.duckdns.org/update?domains=${HOSTNAME}&token=${TOKEN}&ip="
+            url="http://www.duckdns.org/update?domains=${HOSTNAME}&token=${TOKEN}&ip="
             ;;
         noip)
             if ! is_safe_token "$HOSTNAME" || ! is_safe_token "$USERNAME" || [ -z "$PASSWORD" ]; then
@@ -122,9 +123,15 @@ run_once() {
         wget -q -O "$w_out" "$w_url" >/dev/null 2>&1 &
         w_pid=$!
         (
-            sleep 8
+            _sp=""
+            trap '[ -n "$_sp" ] && kill "$_sp" 2>/dev/null || true; exit 0' 1 2 15
+            sleep 8 &
+            _sp=$!
+            wait "$_sp" 2>/dev/null || true
             kill "$w_pid" 2>/dev/null || true
-            sleep 1
+            sleep 1 &
+            _sp=$!
+            wait "$_sp" 2>/dev/null || true
             kill -9 "$w_pid" 2>/dev/null || true
         ) </dev/null >/dev/null 2>&1 &
         w_wd=$!

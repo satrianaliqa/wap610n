@@ -14,10 +14,19 @@ MB="${4:-10}"
 case "$MODE" in
     server|recv|rx)
         PORT="${TARGET:-5201}"
+        case "$PORT" in
+            ''|*[!0-9]*) echo "[!] Invalid port '$PORT'" >&2; exit 1 ;;
+        esac
+        if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+            echo "[!] Port out of range (1-65535): $PORT" >&2
+            exit 1
+        fi
         echo "[+] Starting nettest server on port $PORT..."
         echo "[+] Waiting for incoming stream (Press Ctrl+C to stop)..."
+        rcfile="/tmp/.nettest_srv.$$"
+        trap 'rm -f "$rcfile"' 0 1 2 15
         while true; do
-            nc -l -p "$PORT" | {
+            { nc -l -p "$PORT"; echo $? > "$rcfile"; } | {
                 first=$(dd bs=1 count=1 2>/dev/null | wc -c)
                 start_time=$(date +%s)
                 rest=$(wc -c)
@@ -25,9 +34,17 @@ case "$MODE" in
                 bytes=$((first + rest))
                 dur=$((end_time - start_time))
                 [ "$dur" -le 0 ] && dur=1
-                mbps=$((bytes * 8 / dur / 1000000))
-                echo "[+] Received $bytes bytes in ${dur}s (~$mbps Mbps)"
+                mbps=$(( (bytes / 125000) / dur ))
+                if [ "$bytes" -gt 0 ]; then
+                    echo "[+] Received $bytes bytes in ${dur}s (~$mbps Mbps)"
+                fi
             }
+            nc_rc=$(cat "$rcfile" 2>/dev/null || echo 1)
+            rm -f "$rcfile"
+            if [ "$nc_rc" -ne 0 ]; then
+                echo "[!] Listener on port $PORT failed (exit $nc_rc); retrying in 2s..." >&2
+                sleep 2
+            fi
         done
         ;;
     client|send|tx)
@@ -35,9 +52,20 @@ case "$MODE" in
             echo "Usage: nettest client <target_ip> [port] [MB]"
             exit 1
         fi
+        case "$PORT" in
+            ''|*[!0-9]*) echo "[!] Invalid port '$PORT'" >&2; exit 1 ;;
+        esac
+        if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+            echo "[!] Port out of range (1-65535): $PORT" >&2
+            exit 1
+        fi
+        case "$MB" in
+            ''|0|*[!0-9]*) echo "[!] Invalid MB size '$MB'" >&2; exit 1 ;;
+        esac
         echo "[+] Connecting to $TARGET:$PORT (transmitting ${MB} MB)..."
         start_time=$(date +%s)
         rcfile="/tmp/.nettest_rc.$$"
+        trap 'rm -f "$rcfile"' 0 1 2 15
         dd if=/dev/zero bs=64k count=$((MB * 16)) 2>/dev/null | { nc -w 2 "$TARGET" "$PORT"; echo $? > "$rcfile"; }
         nc_rc=$(cat "$rcfile" 2>/dev/null || echo 1)
         rm -f "$rcfile"
@@ -48,8 +76,7 @@ case "$MODE" in
         end_time=$(date +%s)
         dur=$((end_time - start_time))
         [ "$dur" -le 0 ] && dur=1
-        total_bits=$((MB * 8 * 1000000))
-        mbps=$((total_bits / dur / 1000000))
+        mbps=$(( (MB * 8) / dur ))
         echo "[+] Transmitted ${MB} MB in ${dur}s (~$mbps Mbps)"
         ;;
     *)

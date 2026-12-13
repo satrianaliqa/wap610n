@@ -35,6 +35,10 @@ if ! wap_cgi_check_origin; then
 fi
 
 url_decode() {
+    case "$1" in
+        *[%+]*) ;;
+        *) printf '%s' "$1"; return 0 ;;
+    esac
     printf '%s' "$1" | awk '
     BEGIN {
         for (i = 0; i < 256; i++) hex[sprintf("%02x", i)] = sprintf("%c", i)
@@ -96,7 +100,10 @@ for kv in $QUERY; do
     key="${kv%%=*}"
     val="${kv#*=}"
     [ "$key" = "$kv" ] && val=""
-    val=$(url_decode "$val" | tr -d '\r\n')
+    case "$val" in
+        *[%+]*) val=$(url_decode "$val" | tr -d '\r\n') ;;
+        *) val="${val%${_WAP_CR}}" ;;
+    esac
     case "$key" in
         tool)
             TOOL="$val"
@@ -158,9 +165,15 @@ run_bounded() {
     "$@" 2>&1 &
     _cmd_pid=$!
     (
-        sleep "$_lim"
+        _sp=""
+        trap '[ -n "$_sp" ] && kill "$_sp" 2>/dev/null || true; exit 0' 1 2 15
+        sleep "$_lim" &
+        _sp=$!
+        wait "$_sp" 2>/dev/null || true
         kill "$_cmd_pid" 2>/dev/null || true
-        sleep 1
+        sleep 1 &
+        _sp=$!
+        wait "$_sp" 2>/dev/null || true
         kill -9 "$_cmd_pid" 2>/dev/null || true
     ) </dev/null >/dev/null 2>&1 &
     _wd_pid=$!

@@ -19,7 +19,26 @@ fi
 
 [ -d /mnt/jffs2 ] || { printf 'Content-Type: text/plain\r\n\r\nConfigFS not mounted\n'; exit 0; }
 
-FILES=$(cd /mnt/jffs2 && ls -1 2>/dev/null | grep -v '^lost+found$')
+LOCKED=0
+unlock_bak() {
+    if [ "$LOCKED" = "1" ] && [ -x /bin/config_unlock.sh ]; then
+        /bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+        LOCKED=0
+    fi
+}
+trap 'unlock_bak' 0
+trap 'exit 130' 1 2 15
+
+if [ -x /bin/config_lock.sh ]; then
+    if /bin/config_lock.sh $$ >/dev/null 2>&1; then
+        LOCKED=1
+    else
+        printf 'Content-Type: text/plain\r\n\r\nConfigFS busy, please retry\n'
+        exit 0
+    fi
+fi
+
+FILES=$(cd /mnt/jffs2 && ls -1 2>/dev/null | grep -vE '^(lost\+found|.*\.tmp\.[0-9]+)$')
 [ -n "$FILES" ] || { printf 'Content-Type: text/plain\r\n\r\nConfigFS empty\n'; exit 0; }
 
 printf 'Content-Type: application/x-gzip\r\n'

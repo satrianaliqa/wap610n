@@ -113,6 +113,10 @@ is_valid_ident() {
 }
 
 url_decode() {
+    case "$1" in
+        *[%+]*) ;;
+        *) printf '%s' "$1"; return 0 ;;
+    esac
     printf '%s' "$1" | awk '
     BEGIN {
         for (i = 0; i < 256; i++) hex[sprintf("%02x", i)] = sprintf("%c", i)
@@ -226,7 +230,10 @@ for kv in $QUERY; do
     key="${kv%%=*}"
     val="${kv#*=}"
     [ "$key" = "$kv" ] && val=""
-    val=$(url_decode "$val" | tr -d '\r\n')
+    case "$val" in
+        *[%+]*) val=$(url_decode "$val" | tr -d '\r\n') ;;
+        *) val="${val%${_WAP_CR}}" ;;
+    esac
     case "$key" in
         ssh)
             [ "$val" = "0" ] && SSH_VAL=0
@@ -270,30 +277,53 @@ if [ "$SSHJ_VAL" = "1" ] && [ "$SSH_VAL" = "0" ]; then
     json_error "SSH must be enabled to use SSH-J tunnel"
 fi
 
-# Persist to /mnt/jffs2/sys.conf under config lock
+# Persist to /mnt/jffs2/sys.conf under config lock (fail closed if busy)
 LOCKED=0
-if [ -x /bin/config_lock.sh ] && /bin/config_lock.sh $$ >/dev/null 2>&1; then
-    LOCKED=1
+unlock_ra() {
+    if [ "$LOCKED" = "1" ] && [ -x /bin/config_unlock.sh ]; then
+        /bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+        LOCKED=0
+    fi
+}
+trap 'unlock_ra' 0
+trap 'exit 130' 1 2 15
+
+if [ -x /bin/config_lock.sh ]; then
+    if /bin/config_lock.sh $$ >/dev/null 2>&1; then
+        LOCKED=1
+    else
+        json_error "Configuration is busy; please retry"
+    fi
 fi
 mkdir -p /mnt/jffs2 2>/dev/null || true
 update_conf() {
     target="$1"
     tmp_target="${target}.tmp.$$"
     if [ -f "$target" ]; then
-        awk '!/^[ \t]*(SSH_Enabled|Telnet_Enabled|UPnP_Enabled|SSHJ_Enabled|SSHJ_User|SSHJ_Host)[ \t]*=/' "$target" > "$tmp_target" 2>/dev/null || : > "$tmp_target"
+        if ! awk '!/^[ \t]*(SSH_Enabled|Telnet_Enabled|UPnP_Enabled|SSHJ_Enabled|SSHJ_User|SSHJ_Host)[ \t]*=/' "$target" > "$tmp_target" 2>/dev/null; then
+            rm -f "$tmp_target" 2>/dev/null || true
+            return 1
+        fi
     else
-        : > "$tmp_target"
+        : > "$tmp_target" || return 1
     fi
-    {
+    if ! {
         echo "SSH_Enabled = $SSH_VAL"
         echo "Telnet_Enabled = $TELNET_VAL"
         echo "UPnP_Enabled = $UPNP_VAL"
         echo "SSHJ_Enabled = $SSHJ_VAL"
         echo "SSHJ_User = $SSHJ_USER"
         echo "SSHJ_Host = $SSHJ_HOST"
-    } >> "$tmp_target" 2>/dev/null || true
+    } >> "$tmp_target" 2>/dev/null; then
+        rm -f "$tmp_target" 2>/dev/null || true
+        return 1
+    fi
     chmod 600 "$tmp_target" 2>/dev/null || true
-    mv -f "$tmp_target" "$target" 2>/dev/null || true
+    if ! mv -f "$tmp_target" "$target" 2>/dev/null; then
+        rm -f "$tmp_target" 2>/dev/null || true
+        return 1
+    fi
+    return 0
 }
 if [ -d /mnt/jffs2 ]; then
     if [ ! -s /mnt/jffs2/sys.conf ]; then
@@ -305,18 +335,18 @@ if [ -d /mnt/jffs2 ]; then
             touch /mnt/jffs2/sys.conf 2>/dev/null || true
         fi
     fi
-    update_conf /mnt/jffs2/sys.conf
-    if grep -qE '^[[:space:]]*ip_lan[[:space:]]*=' /mnt/jffs2/sys.conf 2>/dev/null; then
-        cp -af /mnt/jffs2/sys.conf /tmp/sys.conf 2>/dev/null || true
+    update_conf /mnt/jffs2/sys.conf || { unlock_ra; json_error "Failed saving remote access configuration"; }
+    if _wap_conf_get_file_into /mnt/jffs2/sys.conf ip_lan "" 0; then
+        cp -af /mnt/jffs2/sys.conf /tmp/sys.conf.tmp.$$ 2>/dev/null && \
+        chmod 600 /tmp/sys.conf.tmp.$$ 2>/dev/null && \
+        mv -f /tmp/sys.conf.tmp.$$ /tmp/sys.conf 2>/dev/null || rm -f /tmp/sys.conf.tmp.$$
     elif [ -f /tmp/sys.conf ]; then
-        update_conf /tmp/sys.conf
+        update_conf /tmp/sys.conf || true
     fi
 elif [ -f /tmp/sys.conf ]; then
-    update_conf /tmp/sys.conf
+    update_conf /tmp/sys.conf || { unlock_ra; json_error "Failed saving remote access configuration"; }
 fi
-if [ "$LOCKED" = "1" ] && [ -x /bin/config_unlock.sh ]; then
-    /bin/config_unlock.sh $$ >/dev/null 2>&1 || true
-fi
+unlock_ra
 
 # Dynamic process management
 if [ "$SSH_VAL" = "0" ]; then

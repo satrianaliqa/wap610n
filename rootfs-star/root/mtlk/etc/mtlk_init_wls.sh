@@ -70,7 +70,11 @@ create_links_in_tmp ()
     ln -sf $IMAGES_PATH/contr_lm.bin    /tmp/contr_lm.bin
     ln -sf $DRIVER_PATH/mtlk.ko   /tmp/mtlk.ko
     ln -sf $WEB_PATH/web_config.tcl   /tmp/web_config.tcl
-	ln -sf $CONFIGS_PATH/wpa_supplicant0.conf   /tmp/config.conf
+	if [ -f "$CONFIGS_PATH/wpa_supplicant0.conf" ]; then
+		ln -sf "$CONFIGS_PATH/wpa_supplicant0.conf" /tmp/config.conf
+	else
+		rm -f /tmp/config.conf 2>/dev/null || true
+	fi
 	ln -sf "$IMAGES_PATH"/ProgModel* /tmp/ 2>/dev/null || true
 	echo END CREATE LINKS IN TMP
 }

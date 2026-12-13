@@ -23,8 +23,9 @@ read_conf() {
     MAX_FAIL="5"
     ACTION="recover"
     [ -f "$CONF_FILE" ] || return 1
-    while IFS='=' read -r k v; do
-        v=$(printf '%s' "$v" | tr -d '\r\n')
+    _cr=$(printf '\r')
+    while IFS='=' read -r k v || [ -n "$k" ]; do
+        v="${v%${_cr}}"
         case "$k" in
             ENABLED) ENABLED="$v" ;;
             TARGET) TARGET="$v" ;;

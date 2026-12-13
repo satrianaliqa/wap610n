@@ -20,16 +20,18 @@ is_valid_iface() {
 
 is_ipv4() {
     case "$1" in
-        ''|*[!0-9.]*) return 1 ;;
+        [0-9]*.[0-9]*.[0-9]*.[0-9]*)
+            IFS='.' read -r _a _b _c _d <<EOF
+$1
+EOF
+            for _o in "$_a" "$_b" "$_c" "$_d"; do
+                case "$_o" in ''|*[!0-9]*) return 1 ;; esac
+                [ "$_o" -ge 0 ] && [ "$_o" -le 255 ] || return 1
+            done
+            return 0
+            ;;
+        *) return 1 ;;
     esac
-    awk -v ip="$1" 'BEGIN {
-        n = split(ip, o, ".")
-        if (n != 4) exit 1
-        for (i = 1; i <= 4; i++) {
-            if (o[i] == "" || o[i] < 0 || o[i] > 255) exit 1
-        }
-        exit 0
-    }'
 }
 
 stop_pidfile() {
@@ -73,7 +75,7 @@ apply_led() {
 apply_routes() {
     state="/tmp/managed_routes.state"
     if [ -f "$state" ]; then
-        while IFS='|' read -r dest mask gw iface metric; do
+        while IFS='|' read -r dest mask gw iface metric || [ -n "$dest" ]; do
             [ -z "$dest" ] && continue
             is_ipv4 "$dest" && is_ipv4 "$mask" || continue
             set -- -net "$dest" netmask "$mask"
@@ -86,7 +88,7 @@ apply_routes() {
 
     [ -s "$JFFS/routes.conf" ] || return 0
     applied=0
-    while IFS='|' read -r dest mask gw iface metric; do
+    while IFS='|' read -r dest mask gw iface metric || [ -n "$dest" ]; do
         case "$dest" in ''|\#*) continue ;; esac
         is_ipv4 "$dest" && is_ipv4 "$mask" || continue
         [ -n "$gw" ] && [ "$gw" != "0.0.0.0" ] && { is_ipv4 "$gw" || continue; }
@@ -110,7 +112,7 @@ apply_routes() {
 apply_vlan() {
     state="/tmp/managed_vlans.state"
     if [ -f "$state" ]; then
-        while IFS= read -r vif; do
+        while IFS= read -r vif || [ -n "$vif" ]; do
             [ -z "$vif" ] && continue
             brctl delif br0 "$vif" 2>/dev/null || true
             ifconfig "$vif" down 2>/dev/null || true
@@ -126,7 +128,7 @@ apply_vlan() {
     fi
 
     routed=0
-    while IFS='|' read -r vid iface mode ip mask; do
+    while IFS='|' read -r vid iface mode ip mask || [ -n "$vid" ]; do
         case "$vid" in ''|\#*|*[!0-9]*) continue ;; esac
         [ "$vid" -ge 2 ] 2>/dev/null && [ "$vid" -le 4094 ] 2>/dev/null || continue
         [ "$iface" = "eth0" ] || continue
@@ -158,8 +160,9 @@ apply_qos() {
     down_kbps="0"
     up_kbps="0"
     if [ -f "$JFFS/qos.conf" ]; then
-        while IFS='=' read -r k v; do
-            v=$(printf '%s' "$v" | tr -d ' \t\r\n')
+        while IFS='=' read -r k v || [ -n "$k" ]; do
+            _wap_trim_into "$v"
+            v="$_WAP_T"
             case "$k" in
                 ENABLED) enabled="$v" ;;
                 DOWN_KBPS) down_kbps="$v" ;;
@@ -238,8 +241,9 @@ read_router_conf() {
     FW_MSS="1"
     FW_DMZ=""
     if [ -f "$JFFS/router.conf" ]; then
-        while IFS='=' read -r k v; do
-            v=$(printf '%s' "$v" | tr -d ' \t\r\n')
+        while IFS='=' read -r k v || [ -n "$k" ]; do
+            _wap_trim_into "$v"
+            v="$_WAP_T"
             case "$k" in
                 ROUTER_MODE) R_MODE="$v" ;;
                 WAN_PROTO) WAN_PROTO="$v" ;;
@@ -288,7 +292,7 @@ apply_firewall() {
         printf 'TCPMSS=%s\n' "$FW_MSS"
         printf 'DMZ_IP=%s\n' "$FW_DMZ"
         if [ -s "$JFFS/portfwd.conf" ]; then
-            while IFS='|' read -r f_name f_proto f_s f_e f_ip f_int f_en; do
+            while IFS='|' read -r f_name f_proto f_s f_e f_ip f_int f_en || [ -n "$f_name" ]; do
                 case "$f_name" in ''|\#*) continue ;; esac
                 [ "$f_en" = "1" ] || continue
                 printf 'FWD=%s|%s|%s|%s|%s\n' "$f_proto" "$f_s" "$f_e" "$f_ip" "$f_int"

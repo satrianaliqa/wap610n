@@ -19,8 +19,9 @@ then
 		# writing passphrase into wlan0.conf
 		grep -v "^NonProc_WPA_Personal_PSK" /tmp/wlan0.conf > /tmp/tmpwlan.conf
 		echo "NonProc_WPA_Personal_PSK = $newPass" >> /tmp/tmpwlan.conf
+		chmod 600 /tmp/tmpwlan.conf 2>/dev/null || true
 		mv /tmp/tmpwlan.conf "$CONFIGS_PATH/wlan0.conf"
-		cp "$CONFIGS_PATH/wlan0.conf" /tmp/wlan0.conf
+		cp -p "$CONFIGS_PATH/wlan0.conf" /tmp/wlan0.conf
 		
 		
 		# change passphrase in hostapd if setup is WPA
@@ -34,6 +35,7 @@ then
 				sed "/wpa_group_rekey/ i\\
 wpa_passphrase=$newPass" "$CONFIGS_PATH/hostapd0.conf" > /tmp/tmphostapd.conf
 			fi
+			chmod 600 /tmp/tmphostapd.conf 2>/dev/null || true
 			mv /tmp/tmphostapd.conf "$CONFIGS_PATH/hostapd0.conf"
 			verify_pass=`grep wpa_passphrase "$CONFIGS_PATH/hostapd0.conf" | awk -F "=" '{print $2}'`
 			if [ "$verify_pass" != "$newPass" ]; then

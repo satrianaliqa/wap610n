@@ -1,33 +1,29 @@
 #!/bin/sh
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 DHCPD_CONFIG_STRING=
 
-DHCP_START_ADDRESS=`awk -F "=" '/^DHCPDStartAddress/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-DHCP_END_ADDRESS=`awk -F "=" '/^DHCPDEndAddress/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-DHCP_DNS1_ADDRESS=`awk -F "=" '/^DHCPDDNS1/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-DHCP_DNS2_ADDRESS=`awk -F "=" '/^DHCPDDNS2/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-DHCP_DNS3_ADDRESS=`awk -F "=" '/^DHCPDDNS3/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-DHCP_IP_LAN=`awk -F "=" '/^ip_lan/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-[ -z "$DHCP_IP_LAN" ] && DHCP_IP_LAN="192.168.1.1"
-DHCP_SUBNET=`awk -F "=" '/^DHCPDSubnet/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-DHCP_WINS=`awk -F "=" '/^DHCPDWINS/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-DHCP_DOMAIN=`awk -F "=" '/^DHCPDDomain/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-DHCP_LEASETIME=`awk -F "=" '/^DHCPDLeaseTime/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-DHCP_GATEWAY=`awk -F "=" '/^default_gw/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf | tail -n 1`
-ROUTER_MODE="bridge"
-if [ -f /mnt/jffs2/router.conf ]; then
-	rm_val=`awk -F '=' '$1=="ROUTER_MODE"{gsub(/[ \t\r]/,"",$2);print $2}' /mnt/jffs2/router.conf 2>/dev/null | tail -n 1`
-	[ -n "$rm_val" ] && ROUTER_MODE="$rm_val"
-fi
+DHCP_START_ADDRESS=$(wap_conf_get_file /tmp/sys.conf DHCPDStartAddress "")
+DHCP_END_ADDRESS=$(wap_conf_get_file /tmp/sys.conf DHCPDEndAddress "")
+DHCP_DNS1_ADDRESS=$(wap_conf_get_file /tmp/sys.conf DHCPDDNS1 "")
+DHCP_DNS2_ADDRESS=$(wap_conf_get_file /tmp/sys.conf DHCPDDNS2 "")
+DHCP_DNS3_ADDRESS=$(wap_conf_get_file /tmp/sys.conf DHCPDDNS3 "")
+DHCP_IP_LAN=$(wap_conf_get_file /tmp/sys.conf ip_lan "192.168.1.1")
+DHCP_SUBNET=$(wap_conf_get_file /tmp/sys.conf DHCPDSubnet "")
+DHCP_WINS=$(wap_conf_get_file /tmp/sys.conf DHCPDWINS "")
+DHCP_DOMAIN=$(wap_conf_get_file /tmp/sys.conf DHCPDDomain "")
+DHCP_LEASETIME=$(wap_conf_get_file /tmp/sys.conf DHCPDLeaseTime "")
+DHCP_GATEWAY=$(wap_conf_get_file /tmp/sys.conf default_gw "")
+ROUTER_MODE=$(wap_conf_get_file /mnt/jffs2/router.conf ROUTER_MODE "bridge")
 if [ "$ROUTER_MODE" = "router" ] || [ "$ROUTER_MODE" = "wisp" ] || [ -z "$DHCP_GATEWAY" ] || [ "$DHCP_GATEWAY" = "0.0.0.0" ]; then
 	DHCP_GATEWAY=$DHCP_IP_LAN
 fi
 
-if [ $DHCP_START_ADDRESS ]
+if [ -n "$DHCP_START_ADDRESS" ]
 then
 	DHCPD_CONFIG_STRING="$DHCPD_CONFIG_STRING start $DHCP_START_ADDRESS"
 fi
 
-if [ $DHCP_END_ADDRESS ]
+if [ -n "$DHCP_END_ADDRESS" ]
 then
 	DHCPD_CONFIG_STRING="$DHCPD_CONFIG_STRING end $DHCP_END_ADDRESS"
 fi
@@ -43,22 +39,22 @@ if [ "$DHCP_DNS_COUNT" = "0" ]; then
 	DHCPD_CONFIG_STRING="$DHCPD_CONFIG_STRING dns 1.1.1.1 dns 8.8.8.8"
 fi
 
-if [ $DHCP_SUBNET ]
+if [ -n "$DHCP_SUBNET" ]
 then
 	DHCPD_CONFIG_STRING="$DHCPD_CONFIG_STRING subnet $DHCP_SUBNET"
 fi
 
-if [ $DHCP_WINS ]
+if [ -n "$DHCP_WINS" ]
 then
 	DHCPD_CONFIG_STRING="$DHCPD_CONFIG_STRING wins $DHCP_WINS"
 fi
 
-if [ $DHCP_DOMAIN ]
+if [ -n "$DHCP_DOMAIN" ]
 then
 	DHCPD_CONFIG_STRING="$DHCPD_CONFIG_STRING domain $DHCP_DOMAIN"
 fi
 
-if [ "$DHCP_LEASETIME" ]
+if [ -n "$DHCP_LEASETIME" ]
 then
 	DHCPD_CONFIG_STRING="$DHCPD_CONFIG_STRING lease $DHCP_LEASETIME"
 fi
@@ -73,10 +69,15 @@ fi
 
 # Append persistent DHCP static leases (/mnt/jffs2/dhcp_static.conf: MAC|IP|HOST)
 if [ -s /mnt/jffs2/dhcp_static.conf ] && [ -f /tmp/udhcpd.conf ]; then
-	while IFS='|' read -r s_mac s_ip s_host; do
+	while IFS='|' read -r s_mac s_ip s_host || [ -n "$s_mac" ]; do
+		_wap_trim_into "$s_mac"
+		s_mac="$_WAP_T"
 		case "$s_mac" in ''|\#*) continue ;; esac
-		s_mac=$(printf '%s' "$s_mac" | tr -d ' \t\r\n' | tr '[:upper:]' '[:lower:]')
-		s_ip=$(printf '%s' "$s_ip" | tr -d ' \t\r\n')
+		_wap_trim_into "$s_ip"
+		s_ip="$_WAP_T"
+		case "$s_mac" in
+			*[A-F]*) s_mac=$(printf '%s' "$s_mac" | tr 'A-F' 'a-f') ;;
+		esac
 		case "$s_mac" in
 			[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f])
 				case "$s_ip" in

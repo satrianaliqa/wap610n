@@ -298,6 +298,7 @@ proc Update_Hostapd_Conf { encryption_mode SSID WEP_length authentication Used_K
 	if {$encryption_mode == "OPEN"} {
 		puts $fp "# ------AP is in Plain Text mode------"
 		close $fp
+		catch {exec chmod 600 $hostapd_conf_file}
 		return
 	}
 
@@ -325,6 +326,7 @@ proc Update_Hostapd_Conf { encryption_mode SSID WEP_length authentication Used_K
 		puts $fp "wep_default_key=$Used_Key"
 		puts $fp "# ------AP is in WEP mode------"
 		close $fp
+		catch {exec chmod 600 $hostapd_conf_file}
 		return
 	}
 	
@@ -341,6 +343,7 @@ proc Update_Hostapd_Conf { encryption_mode SSID WEP_length authentication Used_K
 		puts $fp "acct_server_shared_secret=$RADIUS_key"
 		puts $fp "# ------AP is in WEP RADIUS mode------"
 		close $fp
+		catch {exec chmod 600 $hostapd_conf_file}
 		return
 	}
 
@@ -410,6 +413,7 @@ proc Update_Hostapd_Conf { encryption_mode SSID WEP_length authentication Used_K
 		puts $fp "# ------AP is in WPA/WPA2 Enterprise, $encapsulation mode------"
 	}
 	close $fp
+	catch {exec chmod 600 $hostapd_conf_file}
 }
 ##################################################################
 # This function writes to /mnt/jffs2/etc/wpa_supplicant.conf file
@@ -538,6 +542,7 @@ proc Update_Supplicant_Conf { encryption_mode SSID WEP_Auth WEP_Key1 WEP_Key2 WE
 		puts $handler $line
 	}
 	close $handler
+	catch {exec chmod 600 $wpa_supplicant_conf_file}
 }
 
 ##################################################################
