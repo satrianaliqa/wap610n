@@ -137,7 +137,7 @@ void gpio_set(int gpio, int state)
 void pbc_validate_push(unsigned long pbc_wait_flag)
 {
 	u32 temp = GPIO_OFF;
-	unsigned int timer_expires;
+	unsigned long timer_expires;
 	unsigned int gpio = pbc_wait_flag >> 16;
 	unsigned long pb_waiting_time;
 	unsigned long flags;
@@ -183,13 +183,10 @@ void pbc_validate_push(unsigned long pbc_wait_flag)
 	if (pbc_wait_flag <= pb_waiting_time) {
 		spin_lock_irqsave(&gpio_lock, flags);
 		if (!gpio_unloading) {
-			if (timer_pending(pbc_timer + gpio))
-				del_timer(pbc_timer + gpio);
-			init_timer(pbc_timer + gpio);
-			pbc_timer[gpio].expires = timer_expires;
+			del_timer(pbc_timer + gpio);
 			pbc_timer[gpio].data = (gpio << 16) | pbc_wait_flag;
 			pbc_timer[gpio].function = pbc_validate_push;
-			add_timer(pbc_timer + gpio);
+			mod_timer(pbc_timer + gpio, timer_expires);
 		}
 		spin_unlock_irqrestore(&gpio_lock, flags);
 	} else {
@@ -226,13 +223,10 @@ void gpio_pbc_start(int gpio)
 	}
 	pbc_miss_count[gpio] = 0;
 	/* Defer first sample by 75ms so mechanical switch bounce on falling edge does not abort */
-	if (timer_pending(pbc_timer + gpio))
-		del_timer(pbc_timer + gpio);
-	init_timer(pbc_timer + gpio);
-	pbc_timer[gpio].expires = MSECS_TO_JIFFIES(75) + jiffies;
+	del_timer(pbc_timer + gpio);
 	pbc_timer[gpio].data = ((unsigned long)gpio << 16);
 	pbc_timer[gpio].function = pbc_validate_push;
-	add_timer(pbc_timer + gpio);
+	mod_timer(pbc_timer + gpio, MSECS_TO_JIFFIES(75) + jiffies);
 	spin_unlock_irqrestore(&gpio_lock, flags);
 }
 
@@ -252,14 +246,10 @@ void gpio_pbc_end(int gpio)
 	str9100_gpio_clear_intr(gpio);
 	str9100_gpio_set_edgeintr(&gpio_pbc_start, PIN_TRIG_SINGLE, PIN_TRIG_FAILING, gpio);
 
-	if (timer_pending(pbc_timer + gpio)) {
-		del_timer(pbc_timer + gpio);
-	}
-	init_timer(pbc_timer + gpio);
-	pbc_timer[gpio].expires = SECS_TO_JIFFIES(20) + jiffies;
+	del_timer(pbc_timer + gpio);
 	pbc_timer[gpio].data = gpio;
 	pbc_timer[gpio].function = pbc_cancel;
-	add_timer(pbc_timer + gpio);
+	mod_timer(pbc_timer + gpio, SECS_TO_JIFFIES(20) + jiffies);
 	spin_unlock_irqrestore(&gpio_lock, flags);
 
 	wake_up_interruptible(&wq);
@@ -371,7 +361,8 @@ void led_pulse(unsigned long lednum)
 	currRepetition = &(ledPatternsUsed[lednum].curr_repetition);
 
 	/* If this is the last value in the pattern array (-1), start next repetition */
-	if (currPattern->timer_vals[*currIndex] == -1) {
+	if (*currIndex < 0 || *currIndex >= MAX_LED_PATTERN ||
+	    currPattern->timer_vals[*currIndex] == -1) {
 		*currIndex = 0;
 		(*currRepetition)++;
 	}
@@ -387,11 +378,10 @@ void led_pulse(unsigned long lednum)
 
 	pulse_len = currPattern->timer_vals[*currIndex];
 
-	init_timer(pulse_timers + lednum);
-	pulse_timers[lednum].expires = pulse_len + jiffies;
+	del_timer(pulse_timers + lednum);
 	pulse_timers[lednum].data = lednum;
 	pulse_timers[lednum].function = led_pulse;
-	add_timer(pulse_timers + lednum);
+	mod_timer(pulse_timers + lednum, (unsigned long)pulse_len + jiffies);
 
 	/* Toggle LED - even index ON, odd index OFF */
 	ledStatus = (*currIndex & 0x1) ? GPIO_OFF : GPIO_ON;
@@ -490,6 +480,9 @@ static ssize_t gpio_write(struct file *file, const char *buf, size_t count, loff
 	if (is_pushbutton_gpio(gpio))
 		return (-EPERM);
 
+	if (count == 0)
+		return 0;
+
 	if (count >= sizeof(kbuf))
 		count = sizeof(kbuf) - 1;
 
@@ -515,9 +508,11 @@ static ssize_t gpio_write(struct file *file, const char *buf, size_t count, loff
 
 	/* Disable any pending timer under lock before updating state */
 	spin_lock_irqsave(&gpio_lock, flags);
-	if (timer_pending(pulse_timers + gpio)) {
-		del_timer(pulse_timers + gpio);
+	if (gpio_unloading) {
+		spin_unlock_irqrestore(&gpio_lock, flags);
+		return (-ENODEV);
 	}
+	del_timer(pulse_timers + gpio);
 	ledPatternsUsed[gpio].pattern = NULL;
 	ledPatternsUsed[gpio].curr_index = 0;
 	ledPatternsUsed[gpio].curr_repetition = 0;

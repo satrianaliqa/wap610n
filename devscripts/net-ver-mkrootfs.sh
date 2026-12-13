@@ -22,7 +22,7 @@ else
 			for compiled_bin in \
 				bin/busybox bin/simpdiff bin/get_env_param bin/set_env_param \
 				bin/crc bin/vconfig bin/tclsh bin/send_event \
-				sbin/udhcpc usr/sbin/udhcpd usr/sbin/dropbear usr/sbin/dropbearmulti \
+				sbin/udhcpc sbin/mini-nat usr/sbin/udhcpd usr/sbin/dropbear usr/sbin/dropbearmulti \
 				usr/bin/dropbearkey usr/bin/dbclient usr/bin/ssh usr/bin/scp \
 				usr/bin/dumpleases usr/bin/DetectedBrLoop etc/Detected_BrLoop; do
 				case "${compiled_bin}" in
@@ -177,7 +177,8 @@ echo "WAP610N v${FIRMWARE_VERSION} (${BUILD_GIT_BRANCH} / git-${BUILD_GIT_SHA} b
 
 TMP_CFG_DIR=""
 TMP_CFG_IMG=""
-trap 'rm -rf "${TMP_CFG_DIR}" "${TMP_CFG_IMG}" 2>/dev/null || true' EXIT
+TMP_SHADOW=""
+trap 'rm -rf "${TMP_CFG_DIR}" "${TMP_CFG_IMG}" "${TMP_SHADOW}" 2>/dev/null || true' EXIT
 
 # 5. Auto-generate mtdblock4 factory default config.img.gz from plain-text config/mtdblock4-defaults/
 if [ -f "config/mtdblock4-defaults/sys.conf" ] && [ -f "config/mtdblock4-defaults/wlan0.conf" ]; then
@@ -238,6 +239,7 @@ if [ -f "config/mtdblock4-defaults/sys.conf" ] && [ -f "config/mtdblock4-default
 	set_conf_kv "${TMP_CFG_DIR}/wlan0.conf" "NonProc_WPA_Personal_PSK" "${CUSTOM_WIFI_WPA_PSK:-}"
 	set_conf_kv "${TMP_CFG_DIR}/wlan0.conf" "NonProc_WPS_ActivateWPS" "${CUSTOM_WPS_ENABLED:-}"
 
+	mkdir -p "${ROOTFS_DIR}/root/mtlk/etc" "${ROOTFS_DIR}/root/mtlk/saved_configs"
 	cp -af "${TMP_CFG_DIR}/sys.conf" "${ROOTFS_DIR}/root/mtlk/etc/sys.conf"
 	cp -af "${TMP_CFG_DIR}/sys.conf" "${ROOTFS_DIR}/root/mtlk/saved_configs/sys.conf.default"
 	cp -af "${TMP_CFG_DIR}/wlan0.conf" "${ROOTFS_DIR}/root/mtlk/saved_configs/default_ap_WAP610N.conf"
@@ -391,8 +393,9 @@ EOF
 	ln -sf STRINGS_EN.txt "${ROOTFS_DIR}/root/mtlk/web/lang/STRINGS_.txt" 2>/dev/null || true
 	mkdir -p "${ROOTFS_DIR}/root/mtlk/web/cgi-bin"
 	rm -f "${ROOTFS_DIR}/root/mtlk/web/remote_access.cgi" "${ROOTFS_DIR}/root/mtlk/web/dump_firmware.cgi"
-	[ -f "${ROOTFS_DIR}/root/mtlk/web/cgi-bin/dump_firmware.cgi" ] && chmod +x "${ROOTFS_DIR}/root/mtlk/web/cgi-bin/dump_firmware.cgi" 2>/dev/null || true
-	[ -f "${ROOTFS_DIR}/root/mtlk/web/cgi-bin/remote_access.cgi" ] && chmod +x "${ROOTFS_DIR}/root/mtlk/web/cgi-bin/remote_access.cgi" 2>/dev/null || true
+	for cgi_f in "${ROOTFS_DIR}/root/mtlk/web/cgi-bin/"*.cgi; do
+		[ -f "$cgi_f" ] && chmod 755 "$cgi_f" 2>/dev/null || true
+	done
 	if [ ! -e "${ROOTFS_DIR}/bin/simpdiff" ] && [ -e "${STAR_DIR}/bin/simpdiff" ]; then
 		cp -fv "${STAR_DIR}/bin/simpdiff" "${ROOTFS_DIR}/bin/simpdiff"
 	fi

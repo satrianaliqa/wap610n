@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <sys/file.h>
 #include <unistd.h>
+#include <errno.h>
 
 #ifndef MTD_ENV_BLOCK_NAME
 #define MTD_ENV_BLOCK_NAME "/dev/mtdblock3"
@@ -89,6 +90,16 @@ static uint32_t env_crc32(uint32_t crc, const unsigned char *buf, size_t len)
 	return crc ^ 0xffffffffU;
 }
 
+static int lock_env_fd(int fd, int op)
+{
+	while (flock(fd, op) < 0) {
+		if (errno == EINTR)
+			continue;
+		return -1;
+	}
+	return 0;
+}
+
 int main(int argc, char *argv[])
 {
 	FILE *f;
@@ -110,7 +121,10 @@ int main(int argc, char *argv[])
 	if (!f)
 		return 1;
 
-	flock(fileno(f), LOCK_SH);
+	if (lock_env_fd(fileno(f), LOCK_SH) != 0) {
+		fclose(f);
+		return 1;
+	}
 
 	raw_buf = (unsigned char *)malloc(CFG_ENV_SIZE);
 	if (!raw_buf) {

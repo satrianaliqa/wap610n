@@ -67,12 +67,19 @@ static int buf_reserve(mn_buf_t *b, size_t extra)
     size_t new_cap;
     unsigned char *p;
 
+    if (extra > (size_t)-1 - b->len) {
+        return -1;
+    }
     need = b->len + extra;
     if (need <= b->cap) {
         return 0;
     }
     new_cap = b->cap ? b->cap : 4096;
     while (new_cap < need) {
+        if (new_cap > ((size_t)-1) / 2) {
+            new_cap = need;
+            break;
+        }
         new_cap *= 2;
     }
     p = (unsigned char *)realloc(b->data, new_cap);
@@ -666,11 +673,6 @@ static int apply_config(int sock, const mn_cfg_t *cfg)
         }
         f_cnt++;
     }
-    /* Allow WAN DHCP client renewal/rebinding replies (UDP dport 68) before SPI drop */
-    if (emit_port_std(&fb, cfg->wan_if, NULL, 0, 0, IPPROTO_UDP, 68, 68, NF_ACCEPT) != 0) {
-        goto fail;
-    }
-    f_cnt++;
     if (cfg->spi) {
         if (emit_std_verdict(&fb, cfg->wan_if, NULL, 0, 0, 0, NF_DROP) != 0) {
             goto fail;
@@ -716,6 +718,7 @@ static int parse_fwd_line(const char *s, mn_fwd_t *fw)
 {
     char buf[128];
     char *p1, *p2, *p3, *p4;
+    char *ep1, *ep2, *ep3;
     long v1, v2, v3;
 
     memset(fw, 0, sizeof(*fw));
@@ -740,9 +743,19 @@ static int parse_fwd_line(const char *s, mn_fwd_t *fw)
     else if (strcmp(buf, "both") == 0) fw->proto = 0;
     else return -1;
 
-    v1 = strtol(p1, NULL, 10);
-    v2 = strtol(p2, NULL, 10);
-    v3 = strtol(p4, NULL, 10);
+    v1 = strtol(p1, &ep1, 10);
+    v2 = strtol(p2, &ep2, 10);
+    if (ep1 == p1 || *ep1 != '\0' || ep2 == p2 || *ep2 != '\0') {
+        return -1;
+    }
+    if (*p4 == '\0') {
+        v3 = 0;
+    } else {
+        v3 = strtol(p4, &ep3, 10);
+        if (ep3 == p4 || *ep3 != '\0') {
+            return -1;
+        }
+    }
     if (v1 < 1 || v1 > 65535 || v2 < v1 || v2 > 65535 || v3 < 0 || v3 > 65535) {
         return -1;
     }
@@ -788,7 +801,19 @@ static int load_config(const char *path, mn_cfg_t *cfg)
         }
         *eq = '\0';
         k = line;
+        while (*k == ' ' || *k == '\t') {
+            k++;
+        }
+        {
+            size_t kl = strlen(k);
+            while (kl > 0 && (k[kl - 1] == ' ' || k[kl - 1] == '\t')) {
+                k[--kl] = '\0';
+            }
+        }
         v = eq + 1;
+        while (*v == ' ' || *v == '\t') {
+            v++;
+        }
 
         if (strcmp(k, "MODE") == 0) {
             snprintf(cfg->mode, sizeof(cfg->mode), "%s", v);
@@ -871,11 +896,24 @@ static void print_table_status(int sock, const char *name)
 
     printf("=== table %s (%u entries) ===\n", name, info.num_entries);
     while (off < ge->size) {
-        struct ipt_entry *e = (struct ipt_entry *)((unsigned char *)ge->entrytable + off);
-        struct ipt_entry_target *t = (struct ipt_entry_target *)((unsigned char *)e + e->target_offset);
+        struct ipt_entry *e;
+        struct ipt_entry_target *t;
         char sbuf[24], dbuf[24], tgt[64];
         const char *pstr = "all";
         unsigned int h;
+
+        if (ge->size - off < sizeof(struct ipt_entry)) {
+            break;
+        }
+        e = (struct ipt_entry *)((unsigned char *)ge->entrytable + off);
+        if (e->next_offset < sizeof(struct ipt_entry) || e->next_offset > ge->size - off) {
+            break;
+        }
+        if (e->target_offset < sizeof(struct ipt_entry) ||
+            e->target_offset + sizeof(struct ipt_entry_target) > e->next_offset) {
+            break;
+        }
+        t = (struct ipt_entry_target *)((unsigned char *)e + e->target_offset);
 
         for (h = 0; h < NF_IP_NUMHOOKS; h++) {
             if ((info.valid_hooks & (1U << h)) && info.hook_entry[h] == off) {
@@ -893,10 +931,12 @@ static void print_table_status(int sock, const char *name)
         snprintf(sbuf, sizeof(sbuf), "%s", e->ip.src.s_addr ? inet_ntoa(e->ip.src) : "0/0");
         snprintf(dbuf, sizeof(dbuf), "%s", e->ip.dst.s_addr ? inet_ntoa(e->ip.dst) : "0/0");
 
-        if (strcmp(t->u.user.name, XT_STANDARD_TARGET) == 0) {
+        if (strcmp(t->u.user.name, XT_STANDARD_TARGET) == 0 &&
+            e->next_offset - e->target_offset >= sizeof(struct ipt_entry_target) + sizeof(int)) {
             int *vp = (int *)t->data;
             snprintf(tgt, sizeof(tgt), "%s", verdict_name(*vp));
-        } else if (strcmp(t->u.user.name, "DNAT") == 0) {
+        } else if (strcmp(t->u.user.name, "DNAT") == 0 &&
+                   e->next_offset - e->target_offset >= sizeof(struct ipt_entry_target) + sizeof(struct ip_nat_multi_range_compat)) {
             struct ip_nat_multi_range_compat *mr = (struct ip_nat_multi_range_compat *)t->data;
             struct in_addr ina;
             ina.s_addr = mr->range[0].min_ip;
@@ -906,7 +946,7 @@ static void print_table_status(int sock, const char *name)
                 snprintf(tgt, sizeof(tgt), "DNAT->%s", inet_ntoa(ina));
             }
         } else {
-            snprintf(tgt, sizeof(tgt), "%s", t->u.user.name);
+            snprintf(tgt, sizeof(tgt), "%.*s", (int)sizeof(t->u.user.name) - 1, t->u.user.name);
         }
 
         printf("  %-11s pkts=%-6llu bytes=%-8llu prot=%-4s in=%-6s out=%-6s src=%-15s dst=%-15s\n",

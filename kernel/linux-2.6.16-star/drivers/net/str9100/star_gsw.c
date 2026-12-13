@@ -1020,6 +1020,10 @@ static int star_gsw_read_proc(char *page, char **start, off_t off, int count, in
 	const char *STR_ENABLE="Enable";
 	const char *STR_DISABLE="Disable";
 
+	if (off > 0) {
+		*eof = 1;
+		return 0;
+	}
 
 	num  = sprintf(page, "Star STR9100 Gigabit Switch Driver Information \n");
 
@@ -1930,6 +1934,12 @@ static int star_gsw_uninstall_isr(struct net_device *dev)
 		PDEBUG("star gsw uninstall isr\n");
 		GSW_FS_DMA_STOP();
 		GSW_TS_DMA_STOP();
+#ifdef CONFIG_STAR_GSW_NAPI
+		netif_poll_disable(&STAR_NAPI_DEV);
+		GSW_FS_DMA_STOP();
+		GSW_TS_DMA_STOP();
+		clear_bit(0, &is_qf);
+#endif
 		free_irq(INTC_GSW_FSRC_BIT_INDEX, STAR_GSW_LAN_DEV);
 
 #ifdef STAR_GSW_FSQF_ISR
@@ -1938,11 +1948,6 @@ static int star_gsw_uninstall_isr(struct net_device *dev)
 
 #ifdef STAR_GSW_STATUS_ISR
 		free_irq(INTC_GSW_STATUS_BIT_INDEX, STAR_GSW_LAN_DEV);
-#endif
-
-
-#ifdef CONFIG_STAR_GSW_NAPI
-                netif_poll_disable(&STAR_NAPI_DEV);
 #endif
 
 	}
@@ -2295,7 +2300,7 @@ static int star_gsw_poll(struct net_device *netdev, int *budget)
                 netif_rx_complete(&STAR_NAPI_DEV);
                 enable_irq(INTC_GSW_FSRC_BIT_INDEX);
                 if (((rxring.vir_addr + rxring.cur_index)->cown != 0 ||
-                     test_and_clear_bit(0, &is_qf)) &&
+                     test_bit(0, &is_qf)) &&
                     netif_rx_schedule_prep(&STAR_NAPI_DEV)) {
                         disable_irq_nosync(INTC_GSW_FSRC_BIT_INDEX);
                         __netif_rx_schedule(&STAR_NAPI_DEV);
@@ -2356,7 +2361,7 @@ static int star_gsw_poll(struct net_device *netdev, int *budget)
 		netif_rx_complete(&STAR_NAPI_DEV);
 		enable_irq(INTC_GSW_FSRC_BIT_INDEX);
 		if (((rxring.vir_addr + rxring.cur_index)->cown != 0 ||
-		     test_and_clear_bit(0, &is_qf)) &&
+		     test_bit(0, &is_qf)) &&
 		    netif_rx_schedule_prep(&STAR_NAPI_DEV)) {
 			disable_irq_nosync(INTC_GSW_FSRC_BIT_INDEX);
 			__netif_rx_schedule(&STAR_NAPI_DEV);

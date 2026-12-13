@@ -17,6 +17,7 @@
 #include <linux/fs.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <errno.h>
 
 #ifndef MTD_ENV_BLOCK_NAME
 #define MTD_ENV_BLOCK_NAME "/dev/mtdblock3"
@@ -28,6 +29,16 @@
 #define MAX_ENV_PARAMS     500
 
 uint32_t crc32(uint32_t crc, const char *buf, int len);
+
+static int lock_env_fd(int fd, int op)
+{
+	while (flock(fd, op) < 0) {
+		if (errno == EINTR)
+			continue;
+		return -1;
+	}
+	return 0;
+}
 
 int main(int argc, char *argv[])
 {
@@ -91,7 +102,12 @@ int main(int argc, char *argv[])
 			printf("\nCannot open %s\n", MTD_ENV_BLOCK_NAME);
 			return 1;
 		}
-		flock(fileno(f), LOCK_SH);
+		if (lock_env_fd(fileno(f), LOCK_SH) != 0)
+		{
+			fprintf(stderr, "Error: cannot lock %s\n", MTD_ENV_BLOCK_NAME);
+			fclose(f);
+			return 1;
+		}
 
 		raw_buf = (unsigned char *)malloc(CFG_ENV_SIZE);
 		if (!raw_buf)
@@ -154,7 +170,12 @@ int main(int argc, char *argv[])
 		printf("\nCannot open %s\n", MTD_ENV_BLOCK_NAME);
 		return 1;
 	}
-	flock(fileno(f), LOCK_EX);
+	if (lock_env_fd(fileno(f), LOCK_EX) != 0)
+	{
+		fprintf(stderr, "Error: cannot lock %s\n", MTD_ENV_BLOCK_NAME);
+		fclose(f);
+		return 1;
+	}
 
 	raw_buf = (unsigned char *)malloc(CFG_ENV_SIZE);
 	if (!raw_buf)
@@ -237,7 +258,8 @@ int main(int argc, char *argv[])
 					entry_len = name_len_arg + 1 + val_len + 1;
 					if (out_offset + entry_len > ENV_SIZE - 1)
 					{
-								fclose(f);
+						fprintf(stderr, "Error: environment space full\n");
+						fclose(f);
 						free(new_env_data);
 						free(raw_buf);
 						return 1;
@@ -254,6 +276,7 @@ int main(int argc, char *argv[])
 			/* Preserve existing non-matching parameter */
 			if (out_offset + cur_len + 1 > ENV_SIZE - 1)
 			{
+				fprintf(stderr, "Error: environment space full\n");
 				fclose(f);
 				free(new_env_data);
 				free(raw_buf);
@@ -273,6 +296,7 @@ int main(int argc, char *argv[])
 		entry_len = name_len_arg + 1 + val_len + 1;
 		if (out_offset + entry_len > ENV_SIZE - 1)
 		{
+			fprintf(stderr, "Error: environment space full\n");
 			fclose(f);
 			free(new_env_data);
 			free(raw_buf);

@@ -14,29 +14,28 @@ volatile sig_atomic_t gotSignal=0;
 
 void signal_handler(int sig)
 {
-	if(sig == SIGUSR1){
+	if(sig == SIGUSR1 || sig == SIGTERM || sig == SIGINT){
 		gotSignal=1;
 	}
 }
 
 int get_station_link_status(void)
 {
-	uint8_t tmpBuf[512] = {0};
-	uint8_t ifName[16] = {0};
+	char tmpBuf[512] = {0};
+	char ifName[16] = {0};
 	int link_status=0, nwid, crypt, frag, retry, misc, missed_beacon;
-	uint8_t link[16]={0}, level[16]={0}, noise[16]={0};
+	char link[16]={0}, level[16]={0}, noise[16]={0};
 	int paramCount = 0;
 	FILE *fptr = fopen("/proc/net/wireless", "r");
 	if(fptr == NULL)
 		return 0;
 
 	//printf("is_station_wlan_link_up..\n");
-	while(fgets((char *)tmpBuf, 512, fptr) != NULL){
-		if(strstr((char *)tmpBuf, "Inter-") || strstr((char *)tmpBuf, "face")){
+	while(fgets(tmpBuf, sizeof(tmpBuf), fptr) != NULL){
+		if(strstr(tmpBuf, "Inter-") || strstr(tmpBuf, "face")){
 			continue;
 		}
-		
-		paramCount = sscanf((char *)tmpBuf, "%15s %d %15s %15s %15s %d %d %d %d %d %d", ifName, &link_status, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
+		paramCount = sscanf(tmpBuf, "%15s %d %15s %15s %15s %d %d %d %d %d %d", ifName, &link_status, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
 		//printf("paramCount=%d, link_status=%d\n", paramCount, link_status);
 		if(paramCount == 11)
 			printf("=====> link status of wlan is %d\n", link_status);
@@ -115,10 +114,12 @@ int main(int argc, char *argv[])
 	int retry=0;
 	int last_status=0;
 
-	struct sigaction sa;   
-	memset(&sa, 0, sizeof(sa));   
-    	sa.sa_handler = &signal_handler;   
-    	sigaction(SIGUSR1, &sa, NULL);   
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = &signal_handler;
+	sigaction(SIGUSR1, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
 
 	printf("Start wps monitor thread..\n");
 	fptr = fopen("/var/run/hnap_wps_status_monitor", "w");
@@ -292,8 +293,12 @@ int main(int argc, char *argv[])
 				retry=0;
 				fptr = fopen("/tmp/wps_last_code", "r");
 				if(fptr!=NULL){
-					memset(buf, 0, 128);
-					if(fgets(buf, 128, fptr)!=NULL){
+					int got_line;
+					memset(buf, 0, sizeof(buf));
+					got_line = (fgets(buf, sizeof(buf), fptr) != NULL);
+					fclose(fptr);
+					fptr = NULL;
+					if(got_line){
 						//printf("value in wps_current_status = %s\n", buf);
 						bufptr = strchr(buf, '=');
 						if(bufptr != NULL){
@@ -319,12 +324,11 @@ int main(int argc, char *argv[])
 								expose_wps_status(wps_status);
 								//recover_wildcardssid();
 							}
-							
 							delay_exit=120;
 							while(1){
 								if(gotSignal){
 									goto End;
-								}											
+								}
 								printf("%d\n", delay_exit);
 								delay_exit--;
 								if(!delay_exit)
@@ -333,8 +337,6 @@ int main(int argc, char *argv[])
 							}
 						}
 					}
-					fclose(fptr);
-					fptr = NULL;
 				}
 				break;
 			}	

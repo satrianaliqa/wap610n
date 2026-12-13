@@ -5057,7 +5057,12 @@ int star_switch_get_port_link_status(char *buffer, char **start, off_t offset,
 	u16 phy_data = 0;
 	int port_cnt;
 	int num = 0;
-	
+
+	if (offset > 0) {
+		*eof = 1;
+		return 0;
+	}
+
 	for (port_cnt=0;port_cnt<4;port_cnt++) {
 		phy_data = 0;
 		if (star_gsw_read_phy(port_cnt, STATUS_REGISTER, &phy_data) &&
@@ -5067,12 +5072,12 @@ int star_switch_get_port_link_status(char *buffer, char **start, off_t offset,
 			last_status_trans[port_cnt] = '0';
 		}
 	}
-	
+
 	memset(out_last_status, '\0', sizeof(out_last_status));
 	snprintf(out_last_status, sizeof(out_last_status), "%c;%c;%c;%c;", last_status_trans[0], last_status_trans[1], last_status_trans[2], last_status_trans[3]);
-	
-	
+
 	num = sprintf(buffer, "%s", out_last_status);
+	*eof = 1;
 
 	return num;
 }
@@ -5082,17 +5087,22 @@ int star_switch_get_port_link_status(char *buffer, char **start, off_t offset,
 int star_switch_get_port_enable(char *buffer, char **start, off_t offset,
         int length, int *eof, void *data)
 {
-	int portStatus = 0, tmp = 0, num = 0;
+	int tmp = 0, num = 0;
 	int i;
 	char tmpBuf[5] = {0};
 
-        for(i = 0; i < 4; i++){
+	if (offset > 0) {
+		*eof = 1;
+		return 0;
+	}
+
+	for (i = 0; i < 4; i++) {
 		rtl8306_getAsic1dPortState(i, &tmp);
-		//portStatus |= (tmp << i);
 		tmpBuf[3 - i] = (char) (tmp + '0');
 	}
 
 	num = sprintf(buffer, "%s", tmpBuf);
+	*eof = 1;
 	return num;
 }
 //june.chen end

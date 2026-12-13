@@ -17,7 +17,7 @@ elif [ -f "$ROOT_DIR/output/bootpImage" ]; then
     BIN_PATH="$ROOT_DIR/output/bootpImage"
 else
     # Dynamically find whatever firmware binary was produced regardless of version name
-    BIN_PATH=$(find "$ROOT_DIR/output" -maxdepth 1 -type f \( -name "*WAP610N*" -o -name "bootpImage*" \) 2>/dev/null | grep -v "\.map\|\.lzma\|\.gz\|\.o" | head -n 1 || true)
+    BIN_PATH=$(find "$ROOT_DIR/output" -maxdepth 1 -type f ! -name ".*" \( -name "*WAP610N*" -o -name "bootpImage*" \) 2>/dev/null | grep -Ev '\.(map|lzma|gz|o)$' | head -n 1 || true)
 fi
 
 # Detect ramdisk relative to BIN_PATH (only fall back to repo output if BIN_PATH is inside repo output)
@@ -234,13 +234,68 @@ sudo $CONTAINER_CMD run --rm --privileged \
             exit 1
         fi
 
-        # Backdoor eradication: shell.cgi and leaking root CGI symlinks must NOT exist
+        # Backdoor eradication: shell.cgi, leaking root CGI symlinks, and unconditional BclSockServer RCE
         if [ -e /tmp/mnt_chk/root/mtlk/web/cgi-bin/shell.cgi ] || [ -e /tmp/mnt_chk/root/mtlk/web/shell.cgi ] || \
            [ -e /tmp/mnt_chk/root/mtlk/web/remote_access.cgi ] || [ -e /tmp/mnt_chk/root/mtlk/web/dump_firmware.cgi ]; then
             echo '   - Security CGI check            : ❌ TERDETEKSI (shell.cgi/root symlink)!'
             exit 1
         else
             echo '   - Security CGI check            : ✅ BERSIH (No shell.cgi or root symlinks)'
+        fi
+
+        # Verify BclSockServer (unauthenticated TCP:1111/UDP:69 RCE) is NOT unconditionally auto-launched
+        if [ -f /tmp/mnt_chk/root/mtlk/etc/mtlk_init_wls_daemons.sh ] && \
+           grep -vE '^[[:space:]]*#' /tmp/mnt_chk/root/mtlk/etc/mtlk_init_wls_daemons.sh | grep -q 'BclSockServer' && \
+           ! grep -vE '^[[:space:]]*#' /tmp/mnt_chk/root/mtlk/etc/mtlk_init_wls_daemons.sh | grep -qiE 'enable|debug|flag|conf'; then
+            echo '   - BclSockServer Auto-Start Check: ❌ UNCONDITIONAL LAUNCH DETECTED!'
+            exit 1
+        else
+            echo '   - BclSockServer Auto-Start Check: ✅ AMAN (Not unconditionally launched)'
+        fi
+
+        # Verify Linux 2.6.16 sysctl compatibility (reject vm.panic_on_oom added in 2.6.18)
+        if [ -f /tmp/mnt_chk/etc/sysctl.conf ] && grep -qE '^[[:space:]]*vm\.panic_on_oom[[:space:]]*=' /tmp/mnt_chk/etc/sysctl.conf; then
+            echo '   - Linux 2.6.16 sysctl.conf Check: ❌ INVALID KEY vm.panic_on_oom!'
+            exit 1
+        else
+            echo '   - Linux 2.6.16 sysctl.conf Check: ✅ VALID (2.6.16-compatible keys)'
+        fi
+
+        # Verify custom packages, kernel modules, and CGI executable bits
+        if [ ! -x /tmp/mnt_chk/sbin/mini-nat ] || [ ! -f /tmp/mnt_chk/root/mtlk/etc/gpio.ko ] || [ ! -f /tmp/mnt_chk/root/mtlk/driver/mtlk.ko ]; then
+            echo '   - Core Modules & mini-nat       : ❌ HILANG (/sbin/mini-nat, gpio.ko, atau mtlk.ko)!'
+            exit 1
+        fi
+        CGI_EXEC_OK=1
+        for cgi_f in /tmp/mnt_chk/root/mtlk/web/cgi-bin/*.cgi; do
+            [ -f \"\$cgi_f\" ] || continue
+            if [ ! -x \"\$cgi_f\" ]; then
+                echo \"   ❌ Non-executable CGI: \${cgi_f#/tmp/mnt_chk}\"
+                CGI_EXEC_OK=0
+            fi
+        done
+        if [ \$CGI_EXEC_OK -eq 1 ]; then
+            echo '   - Core Modules, mini-nat & CGIs : ✅ ADA & EXECUTABLE'
+        else
+            exit 1
+        fi
+
+        # Verify no broken symlinks inside ramdisk (excluding expected runtime /tmp and /proc targets)
+        BROKEN_LINKS=\$(find /tmp/mnt_chk -type l | while IFS= read -r l; do
+            tgt=\$(readlink \"\$l\" 2>/dev/null || true)
+            case \"\$tgt\" in
+                /tmp/*|../tmp/*|/proc/*|../proc/*) continue ;;
+            esac
+            if [ ! -e \"\$l\" ]; then
+                echo \"\${l#/tmp/mnt_chk} -> \$tgt\"
+            fi
+        done)
+        if [ -n \"\$BROKEN_LINKS\" ]; then
+            echo '   - Ramdisk Symlink Integrity     : ❌ BROKEN SYMLINKS DETECTED!'
+            printf '     %s\n' \"\$BROKEN_LINKS\"
+            exit 1
+        else
+            echo '   - Ramdisk Symlink Integrity     : ✅ VALID (No broken symlinks)'
         fi
 
         # Packaging regression: WAP610N customizations must survive wlan.tar.gz / VB overwrite
@@ -260,7 +315,7 @@ sudo $CONTAINER_CMD run --rm --privileged \
 
         # Shell syntax check of scripts as actually packaged in the ramdisk
         RD_SH_OK=1
-        for s in /tmp/mnt_chk/bin/* /tmp/mnt_chk/lib/*.sh /tmp/mnt_chk/etc/*.sh /tmp/mnt_chk/etc/udhcpc/* /tmp/mnt_chk/root/mtlk/etc/*.sh /tmp/mnt_chk/root/mtlk/web/*.sh /tmp/mnt_chk/root/mtlk/web/cgi-bin/*.cgi; do
+        for s in /tmp/mnt_chk/bin/* /tmp/mnt_chk/sbin/hotplug /tmp/mnt_chk/lib/*.sh /tmp/mnt_chk/etc/*.sh /tmp/mnt_chk/etc/hotplug/* /tmp/mnt_chk/etc/hotplug.d/default/* /tmp/mnt_chk/etc/udhcpc/* /tmp/mnt_chk/root/mtlk/etc/*.sh /tmp/mnt_chk/root/mtlk/web/*.sh /tmp/mnt_chk/root/mtlk/web/cgi-bin/*.cgi; do
             [ -f \"\$s\" ] || continue
             case \"\$(head -c 64 \"\$s\" 2>/dev/null | tr -d '\\0' | head -n 1)\" in
                 *bin/sh*)
@@ -283,16 +338,16 @@ sudo $CONTAINER_CMD run --rm --privileged \
             exit 1
         fi
 
-        # BusyBox 1.8.1 sed BRE compatibility guard (reject GNU \\? in sed)
-        if grep -rnE 'sed .*https\\\\\?://' /tmp/mnt_chk/bin /tmp/mnt_chk/lib /tmp/mnt_chk/etc /tmp/mnt_chk/root/mtlk 2>/dev/null; then
-            echo '   - BusyBox 1.8.1 sed guard      : ❌ TERDETEKSI GNU regex https\\?://!'
+        # BusyBox 1.8.1 sed BRE compatibility guard (reject GNU \\? and bracket [ \\t] in sed)
+        if grep -rnE 'sed[[:space:]].*(\\\\\\?|\\[\\^?[^]]*\\\\t)' /tmp/mnt_chk/bin /tmp/mnt_chk/lib /tmp/mnt_chk/etc /tmp/mnt_chk/root/mtlk 2>/dev/null; then
+            echo '   - BusyBox 1.8.1 sed guard      : ❌ TERDETEKSI GNU regex \\? atau [ \\t] pada sed!'
             exit 1
         else
-            echo '   - BusyBox 1.8.1 sed guard      : ✅ BERSIH'
+            echo '   - BusyBox 1.8.1 sed guard      : ✅ BERSIH (No GNU \\? or [ \\t] in sed)'
         fi
 
         # Host-path leak check inside ramdisk scripts & configs
-        if grep -rnE '/home/satszz|/workspaces/wap610n' /tmp/mnt_chk/etc /tmp/mnt_chk/root/mtlk/etc /tmp/mnt_chk/bin 2>/dev/null; then
+        if grep -rnE '/home/satszz|/workspaces/wap610n' /tmp/mnt_chk/etc /tmp/mnt_chk/lib /tmp/mnt_chk/root/mtlk/etc /tmp/mnt_chk/root/mtlk/web /tmp/mnt_chk/bin 2>/dev/null; then
             echo '   - Host Path Leak Check          : ❌ TERDETEKSI hardcoded host path!'
             exit 1
         else
@@ -308,10 +363,10 @@ sudo $CONTAINER_CMD run --rm --privileged \
     "
 fi
 
-# 5. Check Critical Shell Scripts Syntax
+# 5. Check Critical Shell Scripts Syntax & BusyBox 1.8.1 / 2.6.16 Source Guards
 echo -n "5. Pengecekan Sintaks Seluruh Skrip Shell Kritis: "
 SCRIPTS_OK=1
-for s in "$ROOT_DIR"/rootfs-star/bin/* "$ROOT_DIR"/rootfs-star/lib/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/udhcpc/* "$ROOT_DIR"/rootfs-star/root/mtlk/web/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/web/cgi-bin/*.cgi; do
+for s in "$ROOT_DIR"/rootfs-star/bin/* "$ROOT_DIR"/rootfs-star/sbin/hotplug "$ROOT_DIR"/rootfs-star/lib/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/hotplug/* "$ROOT_DIR"/rootfs-star/etc/hotplug.d/default/* "$ROOT_DIR"/rootfs-star/etc/udhcpc/* "$ROOT_DIR"/rootfs-star/root/mtlk/web/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/web/cgi-bin/*.cgi; do
     if [ -f "$s" ]; then
         FIRST_LINE=$(head -c 64 "$s" 2>/dev/null | tr -d '\0' | head -n 1)
         case "$FIRST_LINE" in
@@ -330,8 +385,31 @@ for s in "$ROOT_DIR"/rootfs-star/bin/* "$ROOT_DIR"/rootfs-star/lib/*.sh "$ROOT_D
         esac
     fi
 done
+if grep -rnE 'sed[[:space:]].*(\\\?|\[\^?[^]]*\\t)' "$ROOT_DIR"/rootfs-star/bin "$ROOT_DIR"/rootfs-star/lib "$ROOT_DIR"/rootfs-star/etc "$ROOT_DIR"/rootfs-star/root/mtlk 2>/dev/null; then
+    echo "❌ ERROR: BusyBox 1.8.1 incompatible sed pattern (\\? or [ \\t]) detected in rootfs-star!"
+    SCRIPTS_OK=0
+fi
+if [ -f "$ROOT_DIR/rootfs-star/etc/sysctl.conf" ] && grep -qE '^[[:space:]]*vm\.panic_on_oom[[:space:]]*=' "$ROOT_DIR/rootfs-star/etc/sysctl.conf"; then
+    echo "❌ ERROR: Invalid Linux 2.6.16 sysctl key vm.panic_on_oom in rootfs-star/etc/sysctl.conf!"
+    SCRIPTS_OK=0
+fi
+if [ -f "$ROOT_DIR/rootfs-star/root/mtlk/etc/mtlk_init_wls_daemons.sh" ] && \
+   grep -vE '^[[:space:]]*#' "$ROOT_DIR/rootfs-star/root/mtlk/etc/mtlk_init_wls_daemons.sh" | grep -q 'BclSockServer' && \
+   ! grep -vE '^[[:space:]]*#' "$ROOT_DIR/rootfs-star/root/mtlk/etc/mtlk_init_wls_daemons.sh" | grep -qiE 'enable|debug|flag|conf'; then
+    echo "❌ ERROR: Unconditional BclSockServer auto-launch detected in rootfs-star/root/mtlk/etc/mtlk_init_wls_daemons.sh!"
+    SCRIPTS_OK=0
+fi
+if command -v tclsh >/dev/null 2>&1; then
+    for t in "$ROOT_DIR"/rootfs-star/root/mtlk/etc/*.tcl "$ROOT_DIR"/rootfs-star/root/mtlk/web/*.tcl "$ROOT_DIR"/rootfs-star/etc/udhcpc/*.tcl "$ROOT_DIR"/rootfs-star/etc/udhcpd/*.tcl; do
+        [ -f "$t" ] || continue
+        if ! printf 'set f [open [lindex $argv 0] r]; set d [read $f]; close $f; if {![info complete $d]} { exit 1 }\n' | tclsh /dev/stdin "$t" 2>/dev/null; then
+            echo "❌ ERROR: Incomplete Tcl syntax in $t"
+            SCRIPTS_OK=0
+        fi
+    done
+fi
 if [ $SCRIPTS_OK -eq 1 ]; then
-    echo "✅ VALID (Semua skrip shell bebas syntax error)"
+    echo "✅ VALID (Semua skrip shell/Tcl & guard BusyBox 1.8.1 / 2.6.16 bersih)"
 else
     exit 1
 fi

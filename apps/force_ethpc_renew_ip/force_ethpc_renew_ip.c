@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -20,7 +21,7 @@ volatile sig_atomic_t gotSIGUSR1=0;
 
 void signal_handler(int sig)
 {
-	if(sig == SIGUSR1){
+	if(sig == SIGUSR1 || sig == SIGTERM || sig == SIGINT){
 		gotSIGUSR1=1;
 	}
 }
@@ -123,7 +124,8 @@ int getClientGateway(char *gateway, int isDHCP)
 	int    nl = 0 ;
 	struct in_addr dest;
 	struct in_addr gw;
-	int    flgs, ref, use, metric, mtu, window, irtt;
+	int    ref, use, metric, mtu, window, irtt;
+	unsigned int flgs;
 	unsigned long int d,g,m;
 	
 	char configValue[CONFIG_VALUE_MAXLEN]={0}; //for get current setting from configuration
@@ -153,7 +155,7 @@ int getClientGateway(char *gateway, int isDHCP)
 						gw.s_addr   = g;
 
 						if (dest.s_addr == 0) {
-							strcpy(gateway, (gw.s_addr==0 ? "0.0.0.0" : inet_ntoa(gw)));
+							snprintf(gateway, 16, "%s", (gw.s_addr==0 ? "0.0.0.0" : inet_ntoa(gw)));
 							fclose(fp);
 							return 0;
 						}
@@ -164,18 +166,18 @@ int getClientGateway(char *gateway, int isDHCP)
 		}
 		fclose(fp);
 
-		strcpy(gateway, "0.0.0.0");
+		snprintf(gateway, 16, "0.0.0.0");
 	}else{
 		get_config(configValue, "default_gw", SYS_CONFIG_PATH);
-		printf("default_gw -1 = %s (len=%d)\n", configValue, strlen(configValue));
+		printf("default_gw -1 = %s (len=%lu)\n", configValue, (unsigned long)strlen(configValue));
 		if(strlen(configValue)>=16)
 			return -1;
 
 		if(strlen(configValue)!=0)
-			strcpy(gateway, configValue);
+			snprintf(gateway, 16, "%s", configValue);
 		else
-			strcpy(gateway, "0.0.0.0");
-		printf("default_gw -2 = %s (len=%d)\n", gateway, strlen(gateway));
+			snprintf(gateway, 16, "0.0.0.0");
+		printf("default_gw -2 = %s (len=%lu)\n", gateway, (unsigned long)strlen(gateway));
 	}
 	
 	return 0;
@@ -282,18 +284,18 @@ int detect_layer3_link_by_dhcp(void)
 {
 	FILE *fptr;
 	char lease_status[16]={0};
-	int i=0;
+	char *nl;
 
 	fptr = fopen("/tmp/dhcp_client_lease_status", "r");
 	if(fptr==NULL){
 		return 0;
 	}
-	fgets(lease_status, 16, fptr);
-	while(i<strlen(lease_status)){
-		if(*(lease_status+i) == '\n'){
-			*(lease_status+i) = '\0';
-		}
-		i++;
+	if(fgets(lease_status, sizeof(lease_status), fptr) == NULL){
+		lease_status[0] = '\0';
+	}
+	nl = strpbrk(lease_status, "\r\n");
+	if(nl != NULL){
+		*nl = '\0';
 	}
 	printf("The lease status for DHCP Client is %s\n", lease_status);
 	fclose(fptr);
@@ -343,9 +345,11 @@ int detect_layer3_link_by_dhcp_retry(void)
 	if(fptr==NULL){
 		return -1;
 	}
-	fgets(retry_count, 16, fptr);
-	printf("DHCP has require IP from DHCP server %d times\n", atoi(retry_count));
+	if(fgets(retry_count, sizeof(retry_count), fptr) == NULL){
+		retry_count[0] = '\0';
+	}
 	fclose(fptr);
+	printf("DHCP has require IP from DHCP server %d times\n", atoi(retry_count));
 
 	if(atoi(retry_count) >= 2){
 		return 0;
@@ -356,20 +360,20 @@ int detect_layer3_link_by_dhcp_retry(void)
 
 int get_station_layer3_link_status(void)
 {
-	uint8_t tmpBuf[512] = {0};
-	uint8_t ifName[16] = {0};
+	char tmpBuf[512] = {0};
+	char ifName[16] = {0};
 	int link_status=0, nwid, crypt, frag, retry, misc, missed_beacon/*, we*/;
-	uint8_t link[16]={0}, level[16]={0}, noise[16]={0};
-	int paramCount = 0;	
+	char link[16]={0}, level[16]={0}, noise[16]={0};
+	int paramCount = 0;
 	FILE *fptr = fopen("/proc/net/wireless", "r");
 	if(fptr == NULL)
 		return 0;
 
-	while(fgets((char *)tmpBuf, sizeof(tmpBuf), fptr) != NULL){
-		if(strstr((char *)tmpBuf, "Inter-") || strstr((char *)tmpBuf, "face")){
+	while(fgets(tmpBuf, sizeof(tmpBuf), fptr) != NULL){
+		if(strstr(tmpBuf, "Inter-") || strstr(tmpBuf, "face")){
 			continue;
 		}
-		paramCount = sscanf((char *)tmpBuf, "%15s %d %15s %15s %15s %d %d %d %d %d %d", ifName, &link_status, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
+		paramCount = sscanf(tmpBuf, "%15s %d %15s %15s %15s %d %d %d %d %d %d", ifName, &link_status, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
 	}
 	(void)paramCount;
 	fclose(fptr);
@@ -402,12 +406,11 @@ int get_station_layer3_link_status(void)
 		if(fptr!=NULL){
 			int is_completed = 0;
 			memset(tmpBuf, 0, sizeof(tmpBuf));
-			while(fgets((char *)tmpBuf, sizeof(tmpBuf), fptr) != NULL){
-				if(strncmp((char *)tmpBuf, "wpa_state=", 10) == 0){
-					if(strstr((char *)tmpBuf + 10, "COMPLETED") != NULL){
+			while(fgets(tmpBuf, sizeof(tmpBuf), fptr) != NULL){
+				if(!is_completed && strncmp(tmpBuf, "wpa_state=", 10) == 0){
+					if(strstr(tmpBuf + 10, "COMPLETED") != NULL){
 						is_completed = 1;
 					}
-					break;
 				}
 			}
 			pclose(fptr);
@@ -459,9 +462,11 @@ int main(int argc, char** argv)
 		fprintf(pidfp, "%d\n", getpid());
 		fclose(pidfp);
 	}
-	memset(&sa, 0, sizeof(sa));   
-    	sa.sa_handler = &signal_handler;   
-    	sigaction(SIGUSR1, &sa, NULL);   
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = &signal_handler;
+	sigaction(SIGUSR1, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
 
 	if(get_config(configValue, "NonProcSecurityMode", WLAN_CONFIG_PATH)==-1){
 		printf("get NonProcSecurityMode fail ..\n");
