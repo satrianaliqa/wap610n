@@ -97,13 +97,15 @@ compile: $(NAME)
 $(ARCH): $(DEPEND_FILES)
 	$(AR) $(ARFLAGS) $(ARCH) $?
 
+MAIN_OBJS	= main.o sysconf_util.o api_json.o net_forms.o
+
 #
 #	Primary link
 #
-$(NAME): Makefile main.o $(ARCH)
+$(NAME): Makefile $(MAIN_OBJS) $(ARCH)
 	$(CC) -o $(NAME) $(DEBUG) \
 		$(CFLAGS) $(IFLAGS) \
-		main.o $(ARCH) $(LDFLAGS) $(ADDITIONAL_OBJS) 
+		$(MAIN_OBJS) $(ARCH) $(LDFLAGS) $(ADDITIONAL_OBJS)
 
 # Modular proprietary blob switches (set USE_BLOB_<MOD>=0 when <mod>.c is available)
 USE_BLOB_MT_API        ?= 1
@@ -137,7 +139,7 @@ ifeq ($(USE_BLOB_HNAP_IMPL),1)
 PROPRIETARY_BLOBS += ../hnap_implementation.o
 endif
 
-CLEAN_FILES = $(filter-out $(PROPRIETARY_BLOBS), $(DEPEND_FILES)) main.o
+CLEAN_FILES = $(filter-out $(PROPRIETARY_BLOBS), $(DEPEND_FILES)) $(MAIN_OBJS)
 
 clean:
 	rm -f $(NAME) $(ARCH) $(CLEAN_FILES)
@@ -232,7 +234,13 @@ clean:
 ../management.o: ../management.c ../management.h
 ../wps.o: ../wps.c ../wps.h
 
-main.o:  main.c ../wsIntrn.h ../webs.h ../ej.h ../ejIntrn.h ../uemf.h ../mt_task.h ../hnap_interfaces.h
+main.o:  main.c wap610n_internal.h ../wsIntrn.h ../webs.h ../ej.h ../ejIntrn.h ../uemf.h ../mt_task.h ../hnap_interfaces.h ../device_discover.h ../wireless.h ../wps.h ../management.h ../utils.h
+
+sysconf_util.o: sysconf_util.c wap610n_internal.h ../wsIntrn.h ../webs.h ../uemf.h ../mt_validation.h ../management.h ../utils.h
+
+api_json.o: api_json.c wap610n_internal.h ../wsIntrn.h ../webs.h ../uemf.h ../mt_validation.h ../utils.h
+
+net_forms.o: net_forms.c wap610n_internal.h ../wsIntrn.h ../webs.h ../ej.h ../ejIntrn.h ../uemf.h ../mt_validation.h ../wireless.h ../wps.h ../management.h ../utils.h
 
 
 #
