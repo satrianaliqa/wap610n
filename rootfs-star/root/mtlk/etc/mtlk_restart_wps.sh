@@ -28,13 +28,20 @@ if [ -n "$B" ] && [ "$B" != "/dev/gpio3" ]; then
 	for a in $A ; do kill -9 $a 2>/dev/null || true ; done
 fi
 	
-killall wsccmd
+killall wsccmd 2>/dev/null || true
+usleep 500000 2>/dev/null || sleep 1
 A=`ps | grep wsccmd | grep -v grep | awk '{print $1}'`
-for a in $A ; do kill -9 $a ; done
+for a in $A ; do kill -9 "$a" 2>/dev/null || true ; done
+
+# Stop hostapd cleanly so mtlk_init_wls_apps.sh does not spawn a duplicate instance
+killall hostapd 2>/dev/null || true
+usleep 500000 2>/dev/null || sleep 1
+A=`ps | grep hostapd | grep -v grep | awk '{print $1}'`
+for a in $A ; do kill -9 "$a" 2>/dev/null || true ; done
 
 #kill mtlk_wps_msgloop.tcl process
 A=`ps | grep mtlk_wps_msgloop.tcl | grep -v grep | awk '{print $1}'`
-	for a in $A ; do kill -9 $a ; done
+	for a in $A ; do kill -9 "$a" 2>/dev/null || true ; done
 
 #Delete fifo
 for A in /tmp/WPS*; do
@@ -50,18 +57,28 @@ else
 	apps_path="/mnt/jffs2/etc"
 fi
 
-cd $apps_path
+cd "$apps_path" || exit 1
 
 # Source platform-specific settings
 . ./mtlk_init_platform.sh
 
 #restart wsccmd
-(. ./mtlk_init_wls_apps.sh);
+(. ./mtlk_init_wls_apps.sh)
 
-#restart drvhlpr
-/bin/sh ./mtlk_drvhlpr.sh &
+# Wait for wsccmd to recreate /tmp/WPS_CMD FIFO before signaling init_done
+wps_wait=0
+while [ $wps_wait -lt 10 ]; do
+	[ -p /tmp/WPS_CMD ] && break
+	usleep 500000 2>/dev/null || sleep 1
+	wps_wait=`expr $wps_wait + 1`
+done
 
-cd -
+#restart drvhlpr only if not already running
+if ! pidof drvhlpr >/dev/null 2>&1; then
+	/bin/sh ./mtlk_drvhlpr.sh &
+fi
+
+cd - >/dev/null 2>&1 || true
 
 # raise the init-done flag (used by dhcp and wps for syncing)
 echo 1 > /tmp/init_done

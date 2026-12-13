@@ -67,35 +67,19 @@ proc exit_function {} {
 ##################################################################
 proc message_all {message} {
 	set terminals ""
-	set _terminals ""
-	set pts 1
-	if {[file exists /dev/pts]} {
-		# Star has terminals under /dev/pts folder
-		set _terminals [exec ls -1 /dev/pts]
-		
-	} else {
-		# Dongle has terminals under /dev: files ptyp0 etc.
-		# Currently, this is unsupported, see following TODO...
-		
-		### TODO: How to do ls with wildcards under tcl???
-		### e.g.   
-		###			set _terminals [exec ls -1 /dev/pt*]
 
+	if {[file exists /tmp/dhcp-dbg-telnet]!=0} {
 		set _terminals ""
-		set pts 0
-	}
-		set _terminals [split $_terminals "\n"]
-
-		if {[file exists /tmp/dhcp-dbg-telnet]!=0} {
-			foreach terminal $_terminals {
-				if {$pts == 1} {
+		if {[file exists /dev/pts]} {
+			catch {set _terminals [exec ls -1 /dev/pts]}
+			foreach terminal [split $_terminals "\n"] {
+				if {$terminal != ""} {
 					lappend terminals "/dev/pts/$terminal"
-				} else {
-					lappend terminals "$terminal"
 				}
 			}
 		}
-	
+	}
+
 	if {[file exists /tmp/dhcp-dbg-console]!=0} {
 		lappend terminals "/dev/console"
 	}
@@ -125,8 +109,12 @@ proc init_log {} {
 # write msg to the /tmp/dhcp.log file
 ##################################################################
 proc log {msg} { 
-		if {[file exists "/tmp/dhcp-dbg-file"]!=0} {
-		catch {exec echo $msg >> /tmp/dhcp.log}
+	if {[file exists "/tmp/dhcp-dbg-file"]!=0} {
+		if {[file exists "/tmp/dhcp.log"] && [file size "/tmp/dhcp.log"] > 32768} {
+			catch {exec echo $msg > /tmp/dhcp.log}
+		} else {
+			catch {exec echo $msg >> /tmp/dhcp.log}
+		}
 	}
 
 	message_all "DHCP: $msg"
@@ -164,8 +152,7 @@ proc get_parameter {param_name} {
   foreach param $params {
 	if {[regexp {(^[^ ]+)[ ]*=[ ]*(.+)} $param dummy pname pval]>0} {
 		if {[string compare $param_name $pname]==0} {
-			#debug "(sys.conf) '$param_name=$pval'"
-			return $pval
+			return [string trimright $pval "\r"]
 		}
 	}
   }
@@ -174,8 +161,7 @@ proc get_parameter {param_name} {
   foreach param $params {
 	if {[regexp {(^[^ ]+)[ ]*=[ ]*(.+)} $param dummy pname pval]>0} {
 		if {[string compare $param_name $pname]==0} {
-			#debug "(wlan0.conf) '$param_name=$pval'"
-			return $pval
+			return [string trimright $pval "\r"]
 		}
 	}
   }
@@ -322,7 +308,6 @@ proc config_nic {iface ip_addr mask host domain brdcast routing dns} {
 	}
 
 	log "config_nic ip:$ip_addr mask:$mask host:$host domain:$domain brdcast:$brdcast routing:$routing dns:$dns"
-	catch {exec echo dhcp.tcl: config_nic=>ip:$ip_addr mask:$mask host:$host domain:$domain brdcast:$brdcast routing:$routing dns:$dns > /dev/console}
 
 	if {$brdcast != "" && $mask != ""} {
 		catch {exec ifconfig $iface $ip_addr broadcast $brdcast netmask $mask}
@@ -333,8 +318,6 @@ proc config_nic {iface ip_addr mask host domain brdcast routing dns} {
 	} else {
 		catch {exec ifconfig $iface $ip_addr}
 	}
-	#shown current ip address
-	catch {exec echo "Current IP Address is - $ip_addr" > /dev/console}
 
 	# SET route
 	# split the routes by '\n'
@@ -346,7 +329,7 @@ proc config_nic {iface ip_addr mask host domain brdcast routing dns} {
 		foreach line $_defaults {
 			if {[regexp "^default.*$iface" $line] == 1 || [regexp "^0\\.0\\.0\\.0.*$iface" $line] == 1} {
 				#log "deleting default route"
-				catch {exec route del default gw 0.0.0.0 dev $iface}
+				catch {exec route del default dev $iface}
 			}
 		}
 
@@ -426,24 +409,37 @@ proc auto_ap_turn_off {} {
 
 	wait_for_init_done
 
-	set locked 0
-	if {[catch {exec config_lock.sh [pid]}] == 0} {
-		set locked 1
+	if {[catch {exec config_lock.sh [pid]}] != 0} {
+		log "auto_ap_turn_off: could not acquire config lock, aborting"
+		return
 	}
-	catch {exec cat /mnt/jffs2/sys.conf | grep -v auto_network_type > /tmp/t_sys.conf}
-	catch {exec echo "auto_network_type = 0" >> /tmp/t_sys.conf}
-	catch {exec chmod 600 /tmp/t_sys.conf}
-	catch {exec mv -f /tmp/t_sys.conf /mnt/jffs2/sys.conf}
-	catch {exec cp -pf /mnt/jffs2/sys.conf /tmp/sys.conf}
-	catch {exec chmod 600 /tmp/sys.conf}
-	if {$locked == 1} {
-		catch {exec config_unlock.sh [pid]}
+	set tmpf "/tmp/t_sys.conf.[pid]"
+	set ok 0
+	if {[file exists /mnt/jffs2/sys.conf] && [file size /mnt/jffs2/sys.conf] > 0} {
+		catch {exec grep -v auto_network_type /mnt/jffs2/sys.conf > $tmpf}
+		if {[file exists $tmpf] && [file size $tmpf] > 0} {
+			if {[catch {exec echo "auto_network_type = 0" >> $tmpf}] == 0} {
+				catch {exec chmod 600 $tmpf}
+				if {[catch {exec mv -f $tmpf /mnt/jffs2/sys.conf}] == 0} {
+					set ok 1
+					set tmpt "/tmp/sys.conf.tmp.[pid]"
+					if {[catch {exec cp -pf /mnt/jffs2/sys.conf $tmpt}] == 0} {
+						catch {exec chmod 600 $tmpt}
+						catch {exec mv -f $tmpt /tmp/sys.conf}
+					}
+					catch {exec rm -f $tmpt}
+				}
+			}
+		}
 	}
+	catch {exec rm -f $tmpf}
+	catch {exec config_unlock.sh [pid]}
 
-	catch {exec echo "Turn OFF - AUTO AP MODE" > /dev/console}
-
-	catch {exec config_umount.sh}
-	catch {exec config_mount.sh}
+	if {$ok == 1} {
+		log "Turn OFF - AUTO AP MODE"
+		catch {exec config_umount.sh}
+		catch {exec config_mount.sh}
+	}
 }
 
 ##################################################################
@@ -464,15 +460,17 @@ proc get_current_ip {} {
 
 # Add for help to detect wireless link status by Ricky Cao on 2008/09/18
 proc advance_retry_count {} {
+	set retry_count 0
 	if {[file exists /tmp/dhcp_client_retry_count] == 1} {
-		set retry_count [exec cat /tmp/dhcp_client_retry_count]
-		incr retry_count
-		# catch {exec echo "Retry count = $retry_count" > /dev/console}
-		catch {exec echo $retry_count > /tmp/dhcp_client_retry_count}
-	} else {
-		# catch {exec echo can not found /tmp/dhcp_client_retry_count, create it with 1 > /dev/console}
-		catch {exec echo 1 > /tmp/dhcp_client_retry_count}
+		set raw ""
+		if {[catch {set raw [string trim [exec cat /tmp/dhcp_client_retry_count]]}] == 0} {
+			if {[regexp {^[0-9]+$} $raw]} {
+				set retry_count $raw
+			}
+		}
 	}
+	incr retry_count
+	catch {exec echo $retry_count > /tmp/dhcp_client_retry_count}
 }
 
 if {[info exists ::argv]} {
@@ -566,7 +564,7 @@ if {[info exists ::argv]} {
 		if {$current_netmask == ""} {
 			catch {set current_netmask [get_parameter subnet_lan]}
 		}
-		catch {exec echo WAP610N will roll-back to default IP and netmask setting, IP: $current_ip, netmask: $current_netmask > /dev/console}
+		log "Default IP rollback target: IP=$current_ip netmask=$current_netmask"
 		catch {exec echo $current_ip,$current_netmask > /var/Get_IPInfo_From_DHCP}
 
 		if {[catch {open /var/webCommit r} checkCommit ]} {
@@ -589,10 +587,11 @@ if {[info exists ::argv]} {
 				auto_ap_turn_off
 			}
 		} else {
-			# start the udhcpc DHCP client on bridge
+			# start the udhcpc DHCP client on bridge (ensure no duplicate udhcpc exists)
+			catch {exec killall udhcpc}
 			log "Starting udhcpc daemon on br0"
 			set hostName ""
-			catch { set hostName [exec cat /etc/hostname]}
+			catch { set hostName [string trim [exec cat /etc/hostname]]}
 			if {[file exists /etc/udhcpc/dhcp.tcl]} {
 				exec udhcpc -i br0 -H $hostName -s /etc/udhcpc/dhcp.tcl -b &
 			} else {
@@ -618,29 +617,19 @@ if {[info exists ::argv]} {
 		set currentip [get_current_ip]
 		set newip [get_env_var "ip"]
 		log "current IP:$currentip / new IP:$newip / auto_ap: [get_auto_ap] "
-		catch {exec echo dhcp.tcl: current IP:$currentip / new IP:$newip / auto_ap: [get_auto_ap] > /dev/console}
 
 		# if Auto_AP is FALSE just update the IP address
 		if {[get_auto_ap] == "0" } {
-			catch {exec echo dhcp.tcl: newip=$newip, currentip=$currentip > /dev/console}
 			if {$newip != $currentip} {			
 				log "configuring nic to new IP:$newip"
-				# Set the new IP Address
-				#Jacky.Yang 21-Nov-2008, start - For GUI redirect to correct ip address when we renew ip.
-				catch {exec echo WET610N has success get IP and netmask: [get_env_var "ip"], [get_env_var "subnet"] > /dev/console}
-				catch {exec echo origIP: $origIP > /dev/console}
 				if {[get_env_var "ip"] != ""} {
 					catch {exec echo [get_env_var "ip"],[get_env_var "subnet"] > /var/Get_IPInfo_From_DHCP}
-					catch {exec echo write ip and netmask [get_env_var "ip"],[get_env_var "subnet"] to /var/Get_IPInfo_From_DHCP > /dev/console}
 				}
-
-				catch {exec echo renewWaitTimer=$renewWaitTimer > /dev/console}
 
 				if {[catch {open /var/webCommit r} checkCommit ]} {
 				} else {
 					close $checkCommit
 					for {set loopCount 0} {$loopCount<$renewWaitTimer} {incr loopCount 1} {
-						catch {exec echo Renew: waitting timer $loopCount > /dev/console}
 						sleep 1
 						if {[catch {open /var/success_get_ip r} fileId ]} {
 						} else {
@@ -652,39 +641,25 @@ if {[info exists ::argv]} {
 							}
 						}
 					}
-					#sleep 5
 				}
-				#sleep 3 #hnap will fial, we can't sleep.
-				catch {exec echo start to setting ip and mask. > /dev/console}
 				config_nic [get_env_var "interface"] [get_env_var "ip"] [get_env_var "subnet"] [get_env_var "hostname"] [get_env_var "domain"] [get_env_var "broadcast"] [get_env_var "router"] [get_env_var "dns"]
 				if {[catch {open /var/webCommit r} checkCommit ]} {
-					catch {exec echo dhcp.tcl: (newip != currentip) not write [get_env_var "ip"] to /var/currentIP file > /dev/console}
 				} else {
 					close $checkCommit
-					#catch {exec /root/mtlk/etc/force_ethpc_renew_ip > /dev/console &}
 				}
 				
 				catch {exec /root/mtlk/web/gui_wps_init.sh stop}
-				catch {exec echo dhcp.tcl: (newip != currentip) write [get_env_var "ip"] to /var/currentIP file > /dev/console}
 				catch {exec echo [get_env_var "ip"] > /var/currentIP}
-				#Jacky.Yang 21-Nov-2008, End - For GUI redirect to correct ip address when we renew ip.
 			} else {
 				if {[catch {open /var/webCommit r} checkCommit ]} {
-					catch {exec echo dhcp.tcl: (newip == currentip) not write [get_env_var "ip"] to /var/currentIP file > /dev/console}
 				} else {
 					close $checkCommit
-					#Jacky.Yang 4-Dec-2008, Start - For GUI redirect. renew ip and not change.
-					catch {exec echo dhcp.tcl: we didn't get new ip address. Wait 5 seconds and delete all GUI temp files. > /dev/console}
-					catch {exec echo WET610N has success get IP and netmask: [get_env_var "ip"], [get_env_var "subnet"] > /dev/console}
 					if {[get_env_var "ip"] != ""} {
 						catch {exec echo [get_env_var "ip"],[get_env_var "subnet"] > /var/Get_IPInfo_From_DHCP}
-						catch {exec echo write ip and netmask [get_env_var "ip"],[get_env_var "subnet"] to /var/Get_IPInfo_From_DHCP > /dev/console}
 					}
 					
 					catch {exec /root/mtlk/web/gui_wps_init.sh stop}
-					catch {exec echo dhcp.tcl: (newip == currentip) write [get_env_var "ip"] to /var/currentIP file > /dev/console}
 					catch {exec echo [get_env_var "ip"] > /var/currentIP}
-					#Jacky.Yang 5-Dec-2008, End - For GUI redirect. renew ip and not change.
 				}
 				log "IP has not changed."
 			}
@@ -706,8 +681,6 @@ if {[info exists ::argv]} {
 			auto_ap_turn_off
 			if {$newip != $currentip} {			
 				log "configuring nic to new IP:$newip"
-				# Set the new IP Address
-				catch {exec echo dhcp.tcl: Set the new IP Address > /dev/console}
 				config_nic [get_env_var "interface"] [get_env_var "ip"] [get_env_var "subnet"] [get_env_var "hostname"] [get_env_var "domain"] [get_env_var "broadcast"] [get_env_var "router"] [get_env_var "dns"]
 			} else {
 				log "IP has not changed."
@@ -762,7 +735,6 @@ if {[info exists ::argv]} {
 				# Configure bridge with static IP information
 				# Jacky.Yang 1-Dec-2008, If GUI run wps, don't change ip to default.
 				if {[catch {open /var/webCommit r} checkCommit ]} {
-					catch {exec echo "We can't find /var/webCommit file, appy [get_parameter ip_lan] [get_parameter subnet_lan]"  > /dev/console}
 					config_nic $interface [get_parameter ip_lan] [get_parameter subnet_lan] "" "" "" "" $tmp_dns
 				} else {
 					close $checkCommit
@@ -775,7 +747,6 @@ if {[info exists ::argv]} {
 					if {$orig_mask == ""} {
 						set orig_mask [get_parameter subnet_lan]
 					}
-					catch {exec echo "dhcp.tcl: fail, set to original ip $originalIP"  > /dev/console}
 					if {$originalIP != ""} {
 						config_nic $interface $originalIP $orig_mask "" "" "" "" ""
 					}

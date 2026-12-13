@@ -73,7 +73,7 @@
 
 #ifndef  INTC_CLEAR_EDGE_TRIGGER_INTERRUPT
 #define INTC_CLEAR_EDGE_TRIGGER_INTERRUPT(source_bit_index) \
-    (INTC_INTERRUPT_CLEAR_EDGE_TRIGGER_REG) |= ((1 << source_bit_index))
+    (INTC_INTERRUPT_CLEAR_EDGE_TRIGGER_REG) = ((1 << source_bit_index))
 #endif
 
 extern int str9100_gpio_in( volatile __u32 *data);

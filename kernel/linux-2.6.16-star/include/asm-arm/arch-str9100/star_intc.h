@@ -158,7 +158,7 @@
 
 #define	HAL_INTC_CLEAR_EDGE_TRIGGER_INTERRUPT(source_bit_index)	\
 { \
-    (INTC_INTERRUPT_CLEAR_EDGE_TRIGGER_REG) |= (1 << source_bit_index); \
+    (INTC_INTERRUPT_CLEAR_EDGE_TRIGGER_REG) = (1 << source_bit_index); \
 }
 
 

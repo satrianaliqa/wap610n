@@ -67,8 +67,11 @@ int sys_blinking_flag = 1;
 
 void stop_blinking_SYS_LED(int stop_value)
 {
+	unsigned long flags;
 	if (stop_value > 0) {
+		spin_lock_irqsave(&str9100_gpio_lock, flags);
 		sys_blinking_flag = 0;
+		spin_unlock_irqrestore(&str9100_gpio_lock, flags);
 		del_timer_sync(&sysled_timer);
 	}
 }
@@ -161,16 +164,23 @@ int str9100_gpio_read_direction_bit(volatile __u32 *data, int bit)
 	return 0;
 }
 
-int str9100_gpio_write_direction_bit(__u32 data, int bit)
+static void str9100_gpio_write_direction_bit_unlocked(__u32 data, int bit)
 {
-	unsigned long flags;
 	u32 temp;
 	if (bit >= 0 && bit <= 20) {
-		spin_lock_irqsave(&str9100_gpio_lock, flags);
 		str9100_gpio_read_direction(&temp);
 		temp &= ~(1 << bit);
 		temp |= (data & 0x1) << bit;
 		str9100_gpio_write_direction(temp);
+	}
+}
+
+int str9100_gpio_write_direction_bit(__u32 data, int bit)
+{
+	unsigned long flags;
+	if (bit >= 0 && bit <= 20) {
+		spin_lock_irqsave(&str9100_gpio_lock, flags);
+		str9100_gpio_write_direction_bit_unlocked(data, bit);
 		spin_unlock_irqrestore(&str9100_gpio_lock, flags);
 	}
 	return 0;
@@ -392,6 +402,7 @@ static int str9100_gpio_proc(char *page, char **start,  off_t off, int count, in
 	num += sprintf(page+num, "GPIO Interrupt MASKEDST: %08x \n", temp);
 #endif	
 
+	*eof = 1;
 	return num;
 }
 
@@ -439,7 +450,7 @@ void str9100_gpio_set_edgeintr(void (*funcptr)(int),int trig_both,int trig_risin
 	
 	if (gpio_pin >= 0 && gpio_pin < MAX_GPIO_LINE) {
 		spin_lock_irqsave(&str9100_gpio_lock, flags);
-		str9100_gpio_write_direction_bit(PIN_INPUT,gpio_pin);
+		str9100_gpio_write_direction_bit_unlocked(PIN_INPUT, gpio_pin);
 
 		/* Set Triggle Level */
 		str9100_gpio_read_intrtrigger(&intrtmp);
@@ -458,6 +469,12 @@ void str9100_gpio_set_edgeintr(void (*funcptr)(int),int trig_both,int trig_risin
 		intrtmp &= ~(0x1 << gpio_pin);
 		intrtmp |= (trig_rising << gpio_pin);
 		str9100_gpio_write_intrriseneg(intrtmp);
+
+		/* Unmask pin and clear any spurious edge latched during mode change */
+		str9100_gpio_read_intrmask(&intrtmp);
+		intrtmp &= ~(0x1 << gpio_pin);
+		str9100_gpio_write_intrmask(intrtmp);
+		str9100_gpio_write_intrclear(0x1 << gpio_pin);
 
 		gpio_isr[gpio_pin] = funcptr;
 
@@ -495,7 +512,7 @@ void str9100_gpio_set_levelintr(void (*funcptr)(int),int trig_level, int gpio_pi
 	unsigned long flags;
 	if (gpio_pin >= 0 && gpio_pin < MAX_GPIO_LINE) {
 		spin_lock_irqsave(&str9100_gpio_lock, flags);
-		str9100_gpio_write_direction_bit(PIN_INPUT,gpio_pin);
+		str9100_gpio_write_direction_bit_unlocked(PIN_INPUT, gpio_pin);
 		/* Set Triggle Level */
 		str9100_gpio_read_intrtrigger(&intrtmp);
 		intrtmp &= ~(0x1 << gpio_pin);
@@ -507,6 +524,12 @@ void str9100_gpio_set_levelintr(void (*funcptr)(int),int trig_level, int gpio_pi
 		intrtmp &= ~(0x1 << gpio_pin);
 		intrtmp |= (trig_level << gpio_pin);
 		str9100_gpio_write_intrriseneg(intrtmp);
+
+		/* Unmask pin and clear any stale latched status */
+		str9100_gpio_read_intrmask(&intrtmp);
+		intrtmp &= ~(0x1 << gpio_pin);
+		str9100_gpio_write_intrmask(intrtmp);
+		str9100_gpio_write_intrclear(0x1 << gpio_pin);
 
 		gpio_isr[gpio_pin] = funcptr;
 
@@ -540,22 +563,21 @@ void str9100_gpio_intr_test(int i)
 void blinking_system_led(unsigned long gpio_onoff) 
 {
 	int led_on_off;
-		
+	unsigned long flags;
+
+	spin_lock_irqsave(&str9100_gpio_lock, flags);
 	if (sys_blinking_flag == 1) {
-		led_on_off=gpio_onoff;
-		str9100_gpio_out_bit(led_on_off, SYSTEM_LED_GPIO);	
+		led_on_off = gpio_onoff;
+		str9100_gpio_out_bit(led_on_off, SYSTEM_LED_GPIO);
 		if (led_on_off == GPIO_ON) {
 			led_on_off = GPIO_OFF;
 		} else {
 			led_on_off = GPIO_ON;
-		}		
-		init_timer(&sysled_timer);
-		sysled_timer.expires = SECS_TO_JIFFIES(BLINKING_DELAY)+jiffies; // 150 msec total.
+		}
 		sysled_timer.data = led_on_off;
-		sysled_timer.function = blinking_system_led;
-	 	add_timer(&sysled_timer);
+		mod_timer(&sysled_timer, SECS_TO_JIFFIES(BLINKING_DELAY) + jiffies);
 	}
-
+	spin_unlock_irqrestore(&str9100_gpio_lock, flags);
 }
 //
 
@@ -583,7 +605,9 @@ int __init str9100_gpio_init(void)
 	for (i = 0; i < MAX_GPIO_LINE; i++) {
 		gpio_isr[i] = NULL;
 	}
-	/* Clear All Interrupt Status */
+	/* Disable, unmask, and clear all GPIO interrupts before registering IRQ */
+	str9100_gpio_write_intrenable(0);
+	str9100_gpio_write_intrmask(0);
 	str9100_gpio_write_intrclear(0x1FFFFF);
 	str9100_set_interrupt_trigger(INTC_GPIO_EXTERNAL_INT_BIT_INDEX, INTC_EDGE_TRIGGER, INTC_RISING_EDGE);
 	ret = request_irq(INTC_GPIO_EXTERNAL_INT_BIT_INDEX, str9100_gpio_irq_handler, 0, "str9100_gpio", 0);
@@ -599,6 +623,7 @@ int __init str9100_gpio_init(void)
 #endif
 
 	//Tim Wang, blinking the system LED.
+	str9100_gpio_write_direction_bit(PIN_OUTPUT, SYSTEM_LED_GPIO);
 	str9100_gpio_out_bit(GPIO_ON, SYSTEM_LED_GPIO);	
 	init_timer(&sysled_timer);
 	sysled_timer.expires = SECS_TO_JIFFIES(BLINKING_DELAY)+jiffies; // 150 msec total.

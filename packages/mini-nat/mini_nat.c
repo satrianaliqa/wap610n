@@ -517,6 +517,10 @@ static int apply_config(int sock, const mn_cfg_t *cfg)
             }
             n_cnt++;
         }
+        if (emit_port_std(&nb, cfg->wan_if, NULL, 0, 0, IPPROTO_UDP, 68, 68, NF_ACCEPT) != 0) {
+            goto fail;
+        }
+        n_cnt++;
         if (emit_dnat(&nb, cfg->wan_if, IPPROTO_TCP, 0, 0, 0, cfg->dmz_ip.s_addr, 0) != 0) {
             goto fail;
         }
@@ -593,6 +597,11 @@ static int apply_config(int sock, const mn_cfg_t *cfg)
         }
         f_cnt++;
     }
+    /* Allow WAN DHCP client renewal/rebinding replies (UDP dport 68) before SPI drop */
+    if (emit_port_std(&fb, cfg->wan_if, NULL, 0, 0, IPPROTO_UDP, 68, 68, NF_ACCEPT) != 0) {
+        goto fail;
+    }
+    f_cnt++;
     if (cfg->spi) {
         if (emit_std_verdict(&fb, cfg->wan_if, NULL, 0, 0, 0, NF_DROP) != 0) {
             goto fail;
@@ -657,6 +666,11 @@ static int apply_config(int sock, const mn_cfg_t *cfg)
         }
         f_cnt++;
     }
+    /* Allow WAN DHCP client renewal/rebinding replies (UDP dport 68) before SPI drop */
+    if (emit_port_std(&fb, cfg->wan_if, NULL, 0, 0, IPPROTO_UDP, 68, 68, NF_ACCEPT) != 0) {
+        goto fail;
+    }
+    f_cnt++;
     if (cfg->spi) {
         if (emit_std_verdict(&fb, cfg->wan_if, NULL, 0, 0, 0, NF_DROP) != 0) {
             goto fail;
@@ -681,9 +695,12 @@ static int apply_config(int sock, const mn_cfg_t *cfg)
     }
     f_cnt++;
 
-    if (replace_table(sock, "nat", &nb, n_he, n_uf, n_cnt) != 0 ||
-        replace_table(sock, "filter", &fb, f_he, f_uf, f_cnt) != 0) {
-        rc = -1;
+    {
+        int r_nat = replace_table(sock, "nat", &nb, n_he, n_uf, n_cnt);
+        int r_flt = replace_table(sock, "filter", &fb, f_he, f_uf, f_cnt);
+        if (r_nat != 0 || r_flt != 0) {
+            rc = -1;
+        }
     }
     free(nb.data);
     free(fb.data);

@@ -36,7 +36,7 @@ proc save_security {{noMount ""}} {
 	#+++ Ricky Cao
 	set forceWlanDisconnect [get_parameter "forceWlanDisconnect"]
 	if {$forceWlanDisconnect == 1} {
-		catch {exec echo forceWlanDisconnect=1, so clear configuration of wpa_supplicant > /dev/console}
+		debug "forceWlanDisconnect=1, clearing wpa_supplicant configuration"
 		global wpa_supplicant_conf_file
 		set fp [open $wpa_supplicant_conf_file w]
 		close $fp

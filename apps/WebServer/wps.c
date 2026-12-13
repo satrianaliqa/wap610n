@@ -115,7 +115,7 @@ static void formCleanWPSFailTemp(webs_t wp, char_t *path, char_t *query)
 	(void)query;
 
 	unlink("/var/wpsLoopDetect");
-	doSystem("/root/mtlk/web/gui_wps_init.sh stop");
+	doSystem("/root/mtlk/web/gui_wps_init.sh stop >/dev/null 2>&1 &");
 	unlink("/var/gui_wps_waiting");
 	wpsSendPlainText(wp, "0");
 }
@@ -172,7 +172,11 @@ static void formGetCurrentWPSStatus(webs_t wp, char_t *path, char_t *query)
 		nowTs = wpsReadUptimeSeconds();
 		if (nowTs >= startTs && startTs > 0) {
 			elapsed = nowTs - startTs;
-			percent = (int)((elapsed * 100L) / 120L);
+			if (elapsed >= 120L) {
+				percent = 100;
+			} else {
+				percent = (int)((elapsed * 100L) / 120L);
+			}
 			if (percent < 0) {
 				percent = 0;
 			} else if (percent > 100) {
@@ -222,12 +226,23 @@ static void formStartWPS(webs_t wp, char_t *path, char_t *query)
 {
 	char_t *networkType;
 	char_t *nowMode;
+	char_t *clientPin;
+	char netTypeParam[16];
+	int isApMode = 1;
 
 	(void)path;
 	(void)query;
 
 	networkType = websGetVar(wp, T("networkType"), T(""));
 	nowMode = websGetVar(wp, T("nowMode"), T(""));
+	clientPin = websGetVar(wp, T("clientPin"), T(""));
+
+	memset(netTypeParam, 0, sizeof(netTypeParam));
+	MT_Get_Param(T("network_type"), netTypeParam, sizeof(netTypeParam) - 1);
+	if ((networkType != NULL && strcmp(networkType, "STA") == 0) ||
+	    (netTypeParam[0] != '\0' && atoi(netTypeParam) == 0)) {
+		isApMode = 0;
+	}
 
 	wpsArrayIndex = 0;
 	wpsErrorCount = 0;
@@ -236,18 +251,26 @@ static void formStartWPS(webs_t wp, char_t *path, char_t *query)
 	wpsWriteFlagFile("/var/wpsLoopDetect", "1\n");
 	doSystem("/root/mtlk/web/gui_wps_init.sh start");
 	wpsWriteFlagFile("/var/wpsRunning", "1\n");
-	doSystem("/root/mtlk/etc/mtpriv wlan0 Wildcard_ESSID ''");
+	if (!isApMode) {
+		doSystem("/root/mtlk/etc/mtpriv wlan0 Wildcard_ESSID ''");
+	}
 
 	if (nowMode != NULL && strcmp(nowMode, "getPin") == 0) {
 		hnap_active_wps_monitor();
 		wpsWriteFlagFile("/var/wps_type", "pin\n");
-		if (networkType != NULL && strcmp(networkType, "STA") == 0) {
-			doSystem("/root/mtlk/etc/mtlk_wps_cmd.tcl get_conf_via_pin&");
+		if (!isApMode) {
+			doSystem("/root/mtlk/etc/mtlk_wps_cmd.tcl get_conf_via_pin >/dev/null 2>&1 &");
+		} else if (clientPin != NULL && strlen(clientPin) == 8 && strspn(clientPin, "0123456789") == 8) {
+			doSystem("/root/mtlk/etc/mtlk_wps_cmd.tcl conf_via_pin %s >/dev/null 2>&1 &", clientPin);
 		}
 	} else if (nowMode != NULL && strcmp(nowMode, "getPBC") == 0) {
 		hnap_active_wps_monitor();
 		wpsWriteFlagFile("/var/wps_type", "pbc\n");
-		doSystem("/root/mtlk/etc/mtlk_wps_cmd.tcl get_conf_via_pbc&");
+		if (isApMode) {
+			doSystem("/root/mtlk/etc/mtlk_wps_cmd.tcl conf_via_pbc >/dev/null 2>&1 &");
+		} else {
+			doSystem("/root/mtlk/etc/mtlk_wps_cmd.tcl get_conf_via_pbc >/dev/null 2>&1 &");
+		}
 	}
 
 	websRedirect(wp, T("/station/wps_status.asp"));
@@ -262,9 +285,16 @@ void wpsPage(webs_t wp, char_t *path, char_t *query)
 	(void)query;
 
 	bssidUsage = websGetVar(wp, T("WPS_BSSID_USAGE"), T(""));
+	if (bssidUsage == NULL || (strcmp(bssidUsage, "0") != 0 && strcmp(bssidUsage, "1") != 0)) {
+		websError(wp, 400, T("Invalid WPS_BSSID_USAGE value"));
+		return;
+	}
 	MT_Set_Param(T("WPS_BSSID_USAGE"), bssidUsage, 1);
 	argv[0] = T("WPS_BSSID_USAGE");
+	doSystem("if [ -x /bin/config_lock.sh ]; then /bin/config_lock.sh %d >/dev/null 2>&1; fi", (int)getpid());
 	MT_WriteConfFiles(1, argv);
+	doSystem("[ -s /mnt/jffs2/wlan0.conf ] && cp -f /mnt/jffs2/wlan0.conf /tmp/wlan0.conf >/dev/null 2>&1; "
+		"if [ -x /bin/config_unlock.sh ]; then /bin/config_unlock.sh %d >/dev/null 2>&1; fi", (int)getpid());
 	submitToFlash();
 	websRedirect(wp, T("/station/wireless_basic.asp"));
 }

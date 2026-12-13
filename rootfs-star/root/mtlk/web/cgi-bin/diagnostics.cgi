@@ -152,12 +152,28 @@ echo "Pragma: no-cache"
 echo "Cache-Control: no-store"
 echo ""
 
+run_bounded() {
+    _lim="$1"
+    shift
+    "$@" 2>&1 &
+    _cmd_pid=$!
+    (
+        sleep "$_lim"
+        kill "$_cmd_pid" 2>/dev/null || true
+        sleep 1
+        kill -9 "$_cmd_pid" 2>/dev/null || true
+    ) </dev/null >/dev/null 2>&1 &
+    _wd_pid=$!
+    wait "$_cmd_pid" 2>/dev/null || true
+    kill "$_wd_pid" 2>/dev/null || true
+}
+
 case "$TOOL" in
     ping)
-        ping -c 3 "$TARGET" 2>&1 || true
+        run_bounded 15 ping -c 3 "$TARGET"
         ;;
     trace)
-        traceroute -n -m 15 -w 2 "$TARGET" 2>&1 || true
+        run_bounded 15 traceroute -n -q 1 -m 10 -w 1 "$TARGET"
         ;;
     arp)
         arp -n 2>&1 || cat /proc/net/arp 2>&1 || true

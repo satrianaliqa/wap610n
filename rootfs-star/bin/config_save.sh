@@ -19,6 +19,14 @@ then
 	exit 1
 fi
 
-[ -f /mnt/jffs2/wlan0.conf ] && cp -f /mnt/jffs2/wlan0.conf /tmp/wlan0.conf 2>/dev/null || true
-[ -f /mnt/jffs2/sys.conf ] && cp -f /mnt/jffs2/sys.conf /tmp/sys.conf 2>/dev/null || true
+if [ -s /mnt/jffs2/wlan0.conf ]; then
+	cp -f /mnt/jffs2/wlan0.conf /tmp/wlan0.conf.tmp.$$ 2>/dev/null && \
+	chmod 600 /tmp/wlan0.conf.tmp.$$ 2>/dev/null && \
+	mv -f /tmp/wlan0.conf.tmp.$$ /tmp/wlan0.conf 2>/dev/null || rm -f /tmp/wlan0.conf.tmp.$$
+fi
+if [ -s /mnt/jffs2/sys.conf ]; then
+	cp -f /mnt/jffs2/sys.conf /tmp/sys.conf.tmp.$$ 2>/dev/null && \
+	chmod 600 /tmp/sys.conf.tmp.$$ 2>/dev/null && \
+	mv -f /tmp/sys.conf.tmp.$$ /tmp/sys.conf 2>/dev/null || rm -f /tmp/sys.conf.tmp.$$
+fi
 exit 0

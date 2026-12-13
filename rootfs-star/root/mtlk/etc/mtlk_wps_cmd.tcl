@@ -141,8 +141,7 @@ proc set_param {config_file_contents param value} {
 	return $new_contents
 }
 
-catch {exec echo mtlk_wps_cmd.tcl: Into mtlk_wps_cmd.tcl, action=$action > /dev/console}
-catch { exec ps | grep webs > /dev/console }
+debug_puts "mtlk_wps_cmd.tcl: action=$action"
 
 # Load wlan0.conf and sys.conf configuration files
 # Jacky.Yang 28-Jul-2009, drop original get wlan0.conf rule to avoid racing condition issue.
@@ -157,8 +156,8 @@ while {$retry < 10} {
 		unset wlan
 		sleep 1
 		set wlan [config_load $::g_web_config_folder/wlan0.conf]
-        	incr retry 1
-		exec echo $retry - Retry for open wlan0.conf in mtlk_wps_cmd.tcl > /dev/console
+		incr retry 1
+		debug_puts "$retry - Retry for open wlan0.conf in mtlk_wps_cmd.tcl"
 	} else {
 		break
 	}
@@ -569,7 +568,6 @@ proc WPSGetConfInit {} {
 proc wait_for_init_done {} {
 	for {set i 0} {(![file exists /tmp/init_done]) && ($i != 300)} {incr i} {
 			sleep 1
-			exec echo "mtlk_wps_cmd.tcl: wait_for_init_done  WAITING " > /dev/console
 	}
 	if {$i == 300} {
 		debug_puts "mtlk_wps_cmd.tcl: wait_for_init_done terminated by TIMEOUT"
@@ -813,26 +811,14 @@ if {$action == "wsccmd_debug"} {
 
 # Show and update current AP security settings
 if {$action =="show_settings" } {
-	catch {exec echo mtlk_wps_cmd.tcl: Into show_settings > /dev/console}
-	catch { exec ps | grep webs > /dev/console }
 	set actionValid 1
 	debug_puts "mtlk_wps_cmd.tcl:show_settings"
 	set NonProc_ESSID [get_param NonProc_ESSID $wlan]
 	set NonProcSecurityMode [get_param NonProcSecurityMode $wlan]
-	set NonProc_WPA_Personal_PSK [get_param NonProc_WPA_Personal_PSK $wlan]
 	
 	# Jacky.Yang 30-Nov-2008, for GUI get SSID
-	#catch {exec echo jacky get ESSID > /dev/console}
 	catch { exec echo $NonProc_ESSID > /var/wps_success_ssid }
-	
-	catch { exec echo mltk_wps_cmd.tcl: SSID=$NonProc_ESSID > /dev/console }
-	catch { exec echo mltk_wps_cmd.tcl: Security Mode=$NonProcSecurityMode > /dev/console }
-	catch { exec echo mltk_wps_cmd.tcl: PSK=$NonProc_WPA_Personal_PSK > /dev/console }
-	#puts "SSID: $NonProc_ESSID"
-	#puts "Security Mode: $NonProcSecurityMode"
-	#puts "PSK: $NonProc_WPA_Personal_PSK"
-	catch {exec echo mtlk_wps_cmd.tcl: Exit show_settings > /dev/console}
-	catch { exec ps | grep webs > /dev/console }
+	debug_puts "mtlk_wps_cmd.tcl: SSID=$NonProc_ESSID SecurityMode=$NonProcSecurityMode"
 }
 
 # Connect to a specific AP
@@ -1103,14 +1089,9 @@ if {$action == "save_settings"} {
 	catch {exec config_umount.sh}
 	catch {exec config_mount.sh}
 
-	catch { exec ps | grep webs > /dev/console }
-	catch {exec echo mtlk_wps_cmd.tcl: save_settings, signal the web that the settings have changed. > /dev/console}
 	# signal the web that the settings have changed.
 	catch { exec killall -HUP webs}
-	catch { exec ps | grep webs > /dev/console }
 	catch { exec sh -c "cd $::g_web_combined_ver_folder/etc && . ./mtlk_init_platform.sh && . ./mtlk_init_wls_apps.sh" }
-	
-	catch {exec echo mtlk_wps_cmd.tcl: save_settings, leave here. > /dev/console}
 }
 
 # If action was not valid, print error
@@ -1120,8 +1101,6 @@ if {$actionValid==0} {
 } 
 
 release_wps_cmd_lock
-catch {exec echo mtlk_wps_cmd.tcl: Exit mtlk_wps_cmd.tcl > /dev/console}
-catch { exec ps | grep webs > /dev/console }
 
 # Make sure we're out of here !
 exit 0

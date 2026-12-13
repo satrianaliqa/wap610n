@@ -75,6 +75,8 @@ static int  websApiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 static void readLiveWlanIoctl(char *essidOut, size_t essidSz,
 				char *chOut, size_t chSz, char *bandOut, size_t bandSz,
 				char *bssidOut, size_t bssidSz);
+static void readKvFromFile(const char *path, const char *key, const char *def,
+				char *out, size_t outSz);
 extern void defaultErrorHandler(int etype, char_t *msg);
 extern void defaultTraceHandler(int level, char_t *buf);
 extern void upldForm(webs_t wp, char_t *path, char_t *query);
@@ -277,40 +279,15 @@ static int safeAspGetWirelessChannel(int eid, webs_t wp, int argc, char_t **argv
 static int safeAspGetBSSID(int eid, webs_t wp, int argc, char_t **argv)
 {
 	FILE *fp;
-	char buf[512];
 	char macStr[24];
-	int nread;
-	char *p;
-	size_t i;
 
 	(void)eid;
 	(void)argc;
 	(void)argv;
 	macStr[0] = '\0';
-	fp = popen("/sbin/iwconfig wlan0 2>/dev/null", "r");
-	if (fp != NULL) {
-		nread = (int)fread(buf, 1, sizeof(buf) - 1, fp);
-		pclose(fp);
-		if (nread > 0) {
-			buf[nread] = '\0';
-			p = strstr(buf, "Access Point:");
-			if (p != NULL) {
-				p += 13;
-				while (*p == ' ' || *p == '\t') {
-					p++;
-				}
-				if (strncmp(p, "Not-Associated", 14) != 0) {
-					i = 0;
-					while (*p != '\0' && *p != ' ' && *p != '\t' &&
-					       *p != '\r' && *p != '\n' && i < sizeof(macStr) - 1) {
-						macStr[i++] = *p++;
-					}
-					macStr[i] = '\0';
-				}
-			}
-		}
-	}
-	if (macStr[0] == '\0') {
+	/* Zero-fork ioctl read (immune to SIGCHLD=SIG_IGN popen/pclose issues) */
+	readLiveWlanIoctl(NULL, 0, NULL, 0, NULL, 0, macStr, sizeof(macStr));
+	if (macStr[0] == '\0' || strcmp(macStr, "00:00:00:00:00:00") == 0) {
 		fp = fopen("/sys/class/net/wlan0/address", "r");
 		if (fp != NULL) {
 			if (fgets(macStr, sizeof(macStr), fp) != NULL) {
@@ -601,6 +578,7 @@ static void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 	}
 
 	signal(SIGCHLD, SIG_DFL);
+	signal(SIGPIPE, SIG_DFL);
 	for (fd = 3; fd < 256; fd++) {
 		close(fd);
 	}
@@ -657,26 +635,36 @@ static void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 		doSystem("/bin/hostname -F /etc/hostname >/dev/null 2>&1");
 	}
 
-	if (strcmp(ipConfigMethod, "0") == 0) {
-		doSystem("killall udhcpd udhcpc >/dev/null 2>&1; /etc/udhcpc/dhcp.tcl startup &");
-	} else {
-		doSystem("killall udhcpc >/dev/null 2>&1");
-		if (lanIP[0] != '\0' && lanSubnet[0] != '\0') {
-			doSystem("ifconfig br0 %s netmask %s", lanIP, lanSubnet);
-		}
-		if (gateway[0] != '\0' && strcmp(gateway, "0.0.0.0") != 0 && strcmp(gateway, lanIP) != 0) {
-			doSystem("route del default >/dev/null 2>&1; route add default gw %s dev br0", gateway);
-		}
-		{
-			FILE *rf = fopen("/tmp/resolv.conf", "w");
-			if (rf != NULL) {
-				if (priDns[0] != '\0' && strcmp(priDns, "0.0.0.0") != 0 && strcmp(priDns, lanIP) != 0) {
-					fprintf(rf, "nameserver %s\n", priDns);
+	{
+		char rtMode[24];
+		readKvFromFile("/mnt/jffs2/router.conf", "ROUTER_MODE", "bridge", rtMode, sizeof(rtMode));
+		if (strcmp(rtMode, "router") == 0 || strcmp(rtMode, "wisp") == 0) {
+			/* Router/WISP mode: update LAN bridge IP only; never kill WAN udhcpc or clobber WAN route/DNS */
+			if (lanIP[0] != '\0' && lanSubnet[0] != '\0') {
+				doSystem("ifconfig br0 %s netmask %s", lanIP, lanSubnet);
+			}
+			doSystem("[ -x /bin/router_apply.sh ] && /bin/router_apply.sh dhcp >/dev/null 2>&1");
+		} else if (strcmp(ipConfigMethod, "0") == 0) {
+			doSystem("killall udhcpd udhcpc >/dev/null 2>&1; /etc/udhcpc/dhcp.tcl startup &");
+		} else {
+			doSystem("killall udhcpc >/dev/null 2>&1");
+			if (lanIP[0] != '\0' && lanSubnet[0] != '\0') {
+				doSystem("ifconfig br0 %s netmask %s", lanIP, lanSubnet);
+			}
+			if (gateway[0] != '\0' && strcmp(gateway, "0.0.0.0") != 0 && strcmp(gateway, lanIP) != 0) {
+				doSystem("route del default >/dev/null 2>&1; route add default gw %s dev br0", gateway);
+			}
+			{
+				FILE *rf = fopen("/tmp/resolv.conf", "w");
+				if (rf != NULL) {
+					if (priDns[0] != '\0' && strcmp(priDns, "0.0.0.0") != 0 && strcmp(priDns, lanIP) != 0) {
+						fprintf(rf, "nameserver %s\n", priDns);
+					}
+					if (secDns[0] != '\0' && strcmp(secDns, "0.0.0.0") != 0 && strcmp(secDns, lanIP) != 0) {
+						fprintf(rf, "nameserver %s\n", secDns);
+					}
+					fclose(rf);
 				}
-				if (secDns[0] != '\0' && strcmp(secDns, "0.0.0.0") != 0 && strcmp(secDns, lanIP) != 0) {
-					fprintf(rf, "nameserver %s\n", secDns);
-				}
-				fclose(rf);
 			}
 		}
 	}
@@ -810,6 +798,7 @@ static void safeFormWirelessBasic(webs_t wp, char_t *path, char_t *query)
 	}
 
 	signal(SIGCHLD, SIG_DFL);
+	signal(SIGPIPE, SIG_DFL);
 	for (fd = 3; fd < 256; fd++) {
 		close(fd);
 	}
@@ -1048,10 +1037,26 @@ int waitOtherProcess = 0;
 time_t waitOtherProcessSince = 0;
 int websMainPid = 0;
 
+static long readMonotonicSec(void)
+{
+	FILE *fp;
+	long up = 0;
+
+	fp = fopen("/proc/uptime", "r");
+	if (fp != NULL) {
+		if (fscanf(fp, "%ld", &up) != 1) {
+			up = 0;
+		}
+		fclose(fp);
+	}
+	return (up > 0) ? up : (long)time(NULL);
+}
+
 int isWaitOtherProcessBusy(void)
 {
+	long nowMono = readMonotonicSec();
 	if (waitOtherProcess != 0 && waitOtherProcessSince > 0 &&
-	    (time(NULL) - waitOtherProcessSince) > 120) {
+	    (nowMono - (long)waitOtherProcessSince) > 120L) {
 		waitOtherProcess = 0;
 		waitOtherProcessSince = 0;
 		unlink("/var/old_web_pid");
@@ -1062,7 +1067,7 @@ int isWaitOtherProcessBusy(void)
 void setWaitOtherProcess(int busy)
 {
 	waitOtherProcess = busy ? 1 : 0;
-	waitOtherProcessSince = busy ? time(NULL) : 0;
+	waitOtherProcessSince = busy ? (time_t)readMonotonicSec() : 0;
 }
 
 static void syncShadowFromSysConf(void)
@@ -2952,7 +2957,7 @@ static int websApiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 					if (recs[i].is_local) {
 						continue;
 					}
-					if (pos + 180 >= sizeof(body)) {
+					if (pos + 256 >= sizeof(body)) {
 						break;
 					}
 					snprintf(macStr, sizeof(macStr), "%02x:%02x:%02x:%02x:%02x:%02x",
@@ -2978,7 +2983,7 @@ static int websApiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 						(count == 0) ? "" : ",", macStr, ipStr, nameEsc, ifaceStr);
 					count++;
 				}
-				if (pos + 180 >= sizeof(body)) {
+				if (pos + 256 >= sizeof(body)) {
 					break;
 				}
 			}
@@ -3063,9 +3068,13 @@ static int websApiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 					*p = '\0';
 					if (sscanf(p + 1, "%lu %lu %*u %*u %*u %*u %*u %*u %lu %lu",
 							&rxB, &rxP, &txB, &txP) == 4) {
-						if (strstr(line, "wlan0") != NULL) {
+						char *ifn = line;
+						while (*ifn == ' ' || *ifn == '\t') {
+							ifn++;
+						}
+						if (strcmp(ifn, "wlan0") == 0) {
 							wlanRxB = rxB; wlanRxP = rxP; wlanTxB = txB; wlanTxP = txP;
-						} else if (strstr(line, "eth0") != NULL) {
+						} else if (strcmp(ifn, "eth0") == 0) {
 							ethRxB = rxB; ethRxP = rxP; ethTxB = txB; ethTxP = txP;
 						}
 					}
@@ -3215,8 +3224,12 @@ static int websApiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 			readFileTrimmed("/mnt/jffs2/tz.conf", tzVal, sizeof(tzVal), 1);
 		}
 		if (tzVal[0] != '\0') {
-			setenv("TZ", tzVal, 1);
-			tzset();
+			/* Guard setenv() because uClibc leaks old environ string on every replace */
+			const char *curTz = getenv("TZ");
+			if (curTz == NULL || strcmp(curTz, tzVal) != 0) {
+				setenv("TZ", tzVal, 1);
+				tzset();
+			}
 		}
 		nowStr[0] = '\0';
 		nowT = time(NULL);

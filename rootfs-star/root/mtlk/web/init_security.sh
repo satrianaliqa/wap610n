@@ -4,10 +4,10 @@
 # Eliminates heavy tinytcl startup overhead while preserving exact hostapd0.conf,
 # wpa_supplicant0.conf, /proc/sys/dev/mtlk/wlan0, and flash persistence behavior.
 
-WPA_CONFIG_DIR="/mnt/jffs2/etc"
-WPA_APP_DIR="/mnt/jffs2/etc"
+WPA_CONFIG_DIR="/mnt/jffs2"
+WPA_APP_DIR="/root/mtlk/etc"
 CONFIG_DIR="/mnt/jffs2"
-SAVED_CONFIGS_DIR="/mnt/jffs/saved_configs"
+SAVED_CONFIGS_DIR="/root/mtlk/saved_configs"
 PROC_ROOT_BASE="/proc/sys/dev/mtlk/wlan"
 
 WLAN_IDX="0"
@@ -90,6 +90,7 @@ write_hostapd_conf() {
 	[ -n "$bridging" ] || bridging=0
 
 	mkdir -p "$WPA_CONFIG_DIR"
+	tmp_hc="${HOSTAPD_CONF_FILE}.tmp.$$"
 	{
 		echo "logger_syslog_level=3"
 		echo "interface=$IFACE"
@@ -191,7 +192,9 @@ write_hostapd_conf() {
 				echo "# ------AP is in WPA/WPA2 Enterprise, $encap_txt mode------"
 				;;
 		esac
-	} > "$HOSTAPD_CONF_FILE"
+	} > "$tmp_hc" || { rm -f "$tmp_hc"; return 1; }
+	chmod 600 "$tmp_hc" 2>/dev/null || true
+	mv -f "$tmp_hc" "$HOSTAPD_CONF_FILE" || { rm -f "$tmp_hc"; return 1; }
 }
 
 write_supplicant_conf() {
@@ -225,6 +228,7 @@ write_supplicant_conf() {
 		fi
 	fi
 
+	tmp_wc="${WPA_CONF_FILE}.tmp.$$"
 	{
 		echo "ctrl_interface=/var/run/wpa_supplicant"
 		echo "ctrl_interface_group=0"
@@ -295,7 +299,9 @@ write_supplicant_conf() {
 		esac
 		echo "	scan_ssid=1"
 		echo "}"
-	} > "$WPA_CONF_FILE"
+	} > "$tmp_wc" || { rm -f "$tmp_wc"; return 1; }
+	chmod 600 "$tmp_wc" 2>/dev/null || true
+	mv -f "$tmp_wc" "$WPA_CONF_FILE" || { rm -f "$tmp_wc"; return 1; }
 }
 
 save_security() {
@@ -305,8 +311,8 @@ save_security() {
 	force_disconn=$(get_param forceWlanDisconnect)
 
 	if [ "$force_disconn" = "1" ]; then
-		echo "forceWlanDisconnect=1, so clear configuration of wpa_supplicant" > /dev/console 2>/dev/null || true
-		: > "$WPA_CONF_FILE"
+		logger -t init_security "forceWlanDisconnect=1, clearing wpa_supplicant config" 2>/dev/null || true
+		: > "${WPA_CONF_FILE}.tmp.$$" && mv -f "${WPA_CONF_FILE}.tmp.$$" "$WPA_CONF_FILE" 2>/dev/null || true
 		return 0
 	fi
 
@@ -315,9 +321,9 @@ save_security() {
 			[ "$dev_type" = "2" ] && set_proc_var 0 Authentication
 			set_proc_var 0 WepEncryption
 			if [ "$dev_type" = "0" ] || [ "$dev_type" = "1" ]; then
-				write_supplicant_conf "OPEN" "$essid" "" "" "" "" "" "" "Open_System" "" "" "" "" ""
+				write_supplicant_conf "OPEN" "$essid" "" "" "" "" "" "" "Open_System" "" "" "" "" "" || return 1
 			elif [ "$dev_type" = "2" ]; then
-				write_hostapd_conf "OPEN" "$essid" "" "" "" "" "" "" "" "" "" "" "" "" "" ""
+				write_hostapd_conf "OPEN" "$essid" "" "" "" "" "" "" "" "" "" "" "" "" "" "" || return 1
 			fi
 			;;
 		2)
@@ -344,9 +350,9 @@ save_security() {
 			[ "$dev_type" = "2" ] && set_proc_var "$wep_auth" Authentication
 
 			if [ "$dev_type" = "0" ] || [ "$dev_type" = "1" ]; then
-				write_supplicant_conf "WEP" "$essid" "$wep_auth" "$k1" "$k2" "$k3" "$k4" "$used_key" "Wep_System" "" "" "" "" ""
+				write_supplicant_conf "WEP" "$essid" "$wep_auth" "$k1" "$k2" "$k3" "$k4" "$used_key" "Wep_System" "" "" "" "" "" || return 1
 			elif [ "$dev_type" = "2" ]; then
-				write_hostapd_conf "WEP" "$essid" "$wep_len" "$wep_auth" "$used_key" "$k1" "$k2" "$k3" "$k4" "" "" "" "" "" "" ""
+				write_hostapd_conf "WEP" "$essid" "$wep_len" "$wep_auth" "$used_key" "$k1" "$k2" "$k3" "$k4" "" "" "" "" "" "" "" || return 1
 			fi
 			;;
 		3)
@@ -356,9 +362,9 @@ save_security() {
 			set_proc_var 0 WepEncryption
 			[ "$dev_type" = "2" ] && set_proc_var 0 Authentication
 			if [ "$dev_type" = "0" ] || [ "$dev_type" = "1" ]; then
-				write_supplicant_conf "WPA_PERSONAL" "$essid" "" "" "" "" "" "" "$psk" "" "" "" "$wpa_mode" "$encap"
+				write_supplicant_conf "WPA_PERSONAL" "$essid" "" "" "" "" "" "" "$psk" "" "" "" "$wpa_mode" "$encap" || return 1
 			elif [ "$dev_type" = "2" ]; then
-				write_hostapd_conf "WPA_PERSONAL" "$essid" "" "" "" "" "" "" "" "$wpa_mode" "$encap" "$psk" "" "" "" ""
+				write_hostapd_conf "WPA_PERSONAL" "$essid" "" "" "" "" "" "" "" "$wpa_mode" "$encap" "$psk" "" "" "" "" || return 1
 			fi
 			;;
 		4)
@@ -374,9 +380,9 @@ save_security() {
 			set_proc_var 0 WepEncryption
 			[ "$dev_type" = "2" ] && set_proc_var 0 Authentication
 			if [ "$dev_type" = "0" ]; then
-				write_supplicant_conf "WPA_ENTERPRISE" "$essid" "" "" "" "" "" "" "Enterprise" "$ent_user" "$ent_pass" "$ent_cert" "" ""
+				write_supplicant_conf "WPA_ENTERPRISE" "$essid" "" "" "" "" "" "" "Enterprise" "$ent_user" "$ent_pass" "$ent_cert" "" "" || return 1
 			elif [ "$dev_type" = "2" ]; then
-				write_hostapd_conf "WPA_ENTERPRISE" "$essid" "" "" "" "" "" "" "" "$ent_mode" "$ent_encap" "" "$rad_ip" "$rad_port" "$rad_key" "$rad_int"
+				write_hostapd_conf "WPA_ENTERPRISE" "$essid" "" "" "" "" "" "" "" "$ent_mode" "$ent_encap" "" "$rad_ip" "$rad_port" "$rad_key" "$rad_int" || return 1
 			fi
 			;;
 		*)
@@ -393,7 +399,7 @@ save_security() {
 			set_proc_var 1 WepEncryption
 			[ "$dev_type" = "2" ] && set_proc_var "$wr_auth" Authentication
 			if [ "$dev_type" = "2" ]; then
-				write_hostapd_conf "WEP_RADIUS" "$essid" "$wr_len" "$wr_auth" "$wr_used" "$wr_k1" "$wr_k2" "$wr_k3" "$wr_k4" "" "" "" "$wr_ip" "$wr_port" "$wr_key" ""
+				write_hostapd_conf "WEP_RADIUS" "$essid" "$wr_len" "$wr_auth" "$wr_used" "$wr_k1" "$wr_k2" "$wr_k3" "$wr_k4" "" "" "" "$wr_ip" "$wr_port" "$wr_key" "" || return 1
 			fi
 			;;
 	esac
@@ -444,16 +450,38 @@ reactivate_sta() {
 	fi
 }
 
-save_security
+LOCKED_CFG=0
+unlock_init_cfg() {
+	if [ "$LOCKED_CFG" = "1" ] && [ -x /bin/config_unlock.sh ]; then
+		/bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+		LOCKED_CFG=0
+	fi
+}
+trap 'unlock_init_cfg' 0
+trap 'exit 130' 1 2 15
+
+if [ -x /bin/config_lock.sh ]; then
+	if /bin/config_lock.sh $$ >/dev/null 2>&1; then
+		LOCKED_CFG=1
+	else
+		logger -t init_security "Could not obtain config lock; aborting security update" 2>/dev/null || true
+		exit 1
+	fi
+fi
+
+if ! save_security; then
+	logger -t init_security "save_security failed; preserving previous runtime state" 2>/dev/null || true
+	unlock_init_cfg
+	exit 1
+fi
 
 unconf=$(get_param unconfigured)
 if [ "$unconf" = "1" ]; then
-	echo "unconfigured=1, so clear configuration of wpa_supplicant" > /dev/console 2>/dev/null || true
-	: > "$WPA_CONF_FILE"
+	logger -t init_security "unconfigured=1, clearing wpa_supplicant config" 2>/dev/null || true
+	: > "${WPA_CONF_FILE}.tmp.$$" && mv -f "${WPA_CONF_FILE}.tmp.$$" "$WPA_CONF_FILE" 2>/dev/null || true
 fi
-if [ -f "$WPA_CONF_FILE" ]; then
-	cat "$WPA_CONF_FILE"
-fi
+
+unlock_init_cfg
 
 if [ "$SET_SECURITY_ONLY" = "0" ]; then
 	cb_proc="${PROC_ROOT_BASE}${WLAN_IDX}/ChannelBonding"
@@ -467,7 +495,7 @@ if [ "$SET_SECURITY_ONLY" = "0" ]; then
 		fi
 	fi
 
-	if [ -x /bin/config_umount.sh ] && [ -x /bin/config_mount.sh ]; then
+	if [ "$NO_SAVE" = "0" ] && [ -x /bin/config_umount.sh ] && [ -x /bin/config_mount.sh ]; then
 		/bin/config_umount.sh
 		/bin/config_mount.sh
 	fi

@@ -871,9 +871,10 @@ int AGERE_phy_power_down(int phy_addr, int y)
 // standard phy register 0 and offset is 11 is power down
 int std_phy_power_down(int phy_addr, int y)
 {
-	u16 phy_data = 0, phy_id;
+	u16 phy_data = 0, phy_id = 0;
 	// power-down or up the PHY
-	star_gsw_read_phy(phy_addr, 0, &phy_data);
+	if (!star_gsw_read_phy(phy_addr, 0, &phy_data))
+		return -1;
 	if (y==1) // down
 		phy_data |= (0x1 << 11);
 //june.chen, 2011-02-15, reset phy when using 8306G (ie. DUT is WES610N)
@@ -882,11 +883,9 @@ int std_phy_power_down(int phy_addr, int y)
 		phy_data &= (~(0x1 << 11));
 #else
 	if(y == 0){
-		star_gsw_read_phy(1, 3, &phy_id);
-
 		phy_data &= (~(0x1 << 11));
-		//Only Reset phy when using 8306G	
-		if (phy_id == 0xC852) {
+		//Only Reset phy when using 8306G
+		if (star_gsw_read_phy(1, 3, &phy_id) && phy_id == 0xC852) {
 			phy_data |= (0x1 << 15);
 		}
 	}

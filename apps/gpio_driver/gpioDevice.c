@@ -283,6 +283,8 @@ int gpio_init(void)
 		gpio = outputLeds[i];
 		if (gpio < 0 || gpio >= MAX_HW_GPIOS)
 			continue;
+		if (gpio == SYSTEM_LED_GPIO)
+			stop_blinking_SYS_LED(1);
 		str9100_gpio_write_direction_bit(PIN_OUTPUT, gpio);
 		gpio_set(gpio, GPIO_OFF);
 	}
@@ -507,6 +509,10 @@ static ssize_t gpio_write(struct file *file, const char *buf, size_t count, loff
 		pat_idx = -1;
 	}
 
+	if (gpio == SYSTEM_LED_GPIO) {
+		stop_blinking_SYS_LED(1);
+	}
+
 	/* Disable any pending timer under lock before updating state */
 	spin_lock_irqsave(&gpio_lock, flags);
 	if (timer_pending(pulse_timers + gpio)) {
@@ -519,9 +525,6 @@ static ssize_t gpio_write(struct file *file, const char *buf, size_t count, loff
 	if (gpioval == 0) {
 		gpio_set_off(gpio);
 		spin_unlock_irqrestore(&gpio_lock, flags);
-		if (gpio == SYSTEM_LED_GPIO) {
-			stop_blinking_SYS_LED(1);
-		}
 	} else if (gpioval == 1) {
 		gpio_set_on(gpio);
 		spin_unlock_irqrestore(&gpio_lock, flags);

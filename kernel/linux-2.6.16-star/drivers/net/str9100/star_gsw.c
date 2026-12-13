@@ -1149,6 +1149,7 @@ static int star_gsw_read_proc(char *page, char **start, off_t off, int count, in
 	num += sprintf(page + num, "NIC MODE OFF\n");
 #endif
 
+	*eof = 1;
 	return num;
 }
 
@@ -1776,7 +1777,7 @@ IRQ_RETURN star_gsw_receive_isr(int irq, void *dev_id, struct pt_regs *regs)
 {
 #ifdef CONFIG_STAR_GSW_NAPI
 	INTC_CLEAR_EDGE_TRIGGER_INTERRUPT(INTC_GSW_FSRC_BIT_INDEX);
-	disable_irq(INTC_GSW_FSRC_BIT_INDEX);
+	disable_irq_nosync(INTC_GSW_FSRC_BIT_INDEX);
 
 
         if (likely(netif_rx_schedule_prep(&STAR_NAPI_DEV))) {
@@ -3584,15 +3585,7 @@ static int __init star_gsw_probe(int port_type)
 	netdev->weight			= 64;
 #endif
 #if defined(CONFIG_VLAN_8021Q) || defined(CONFIG_VLAN_8021Q_MODULE)
-	// do not let 8021Q module insert vlan tag
-	// can use the snippet code to get vlan tage
-	// if (priv->vlgrp && vlan_tx_tag_present(skb)) {
-	//   vlan_tag = cpu_to_be16(vlan_tx_tag_get(skb));
-        //netdev->features |= NETIF_F_HW_VLAN_TX | NETIF_F_HW_VLAN_RX;
-        netdev->features |= NETIF_F_HW_VLAN_RX; // remove NETIF_F_HW_VLAN_TX flag that 8021Q module to insert vlan tag.
-
-        netdev->vlan_rx_register = gsw_vlan_rx_register;
-        netdev->vlan_rx_kill_vid = gsw_vlan_rx_kill_vid;
+	/* Do not advertise unimplemented HW VLAN RX offload so 8021q.ko uses clean SW VLAN path */
 #endif
 
 

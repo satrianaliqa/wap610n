@@ -354,10 +354,10 @@ apply_router() {
     host_name=$(wap_sysconf_get HostName WAP610N newest)
     ifconfig br0 "$lan_ip" netmask "$lan_mask" up 2>/dev/null || true
 
-    # Enable IPv4 forwarding and cap conntrack budget for 32 MB RAM
+    # Enable IPv4 forwarding and cap conntrack budget for 32 MB RAM (aligned with /etc/sysctl.conf)
     echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
-    echo 2048 > /proc/sys/net/ipv4/ip_conntrack_max 2>/dev/null || true
-    echo 1200 > /proc/sys/net/ipv4/netfilter/ip_conntrack_tcp_timeout_established 2>/dev/null || true
+    echo 1536 > /proc/sys/net/ipv4/ip_conntrack_max 2>/dev/null || true
+    echo 900 > /proc/sys/net/ipv4/netfilter/ip_conntrack_tcp_timeout_established 2>/dev/null || true
 
     while route del default >/dev/null 2>&1; do :; done
     ifconfig "$wan_if" 0.0.0.0 up 2>/dev/null || true

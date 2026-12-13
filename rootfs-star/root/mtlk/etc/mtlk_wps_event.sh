@@ -31,8 +31,8 @@ WPS_INTERNAL_STAT_REGISTERING='6'
 WPS_INTERNAL_STAT_PINERROR='7'
 WPS_INTERNAL_STAT_CONNECTED='8'
 
-NETWORK_TYPE=`awk -F "=" '/^network_type/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/wlan0.conf`
-ip_config_method=`awk -F "=" '/^ip_config_method/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
+NETWORK_TYPE=`awk -F "=" '/^network_type/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/wlan0.conf 2>/dev/null`
+ip_config_method=`awk -F "=" '/^ip_config_method/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf 2>/dev/null`
 
 $DIAG_LOG "WPS: event $1" 2>/dev/null || true
 
@@ -85,9 +85,12 @@ then
 		$DIAG_LOG "WPS: event 4 - walk timeout" 2>/dev/null || true
 	fi
 
-	#Jacky.Yang 12-Feb-2009, for fix wpe WET-shared will crash DUT issue.
-	ifconfig wlan0 down
-	ifconfig wlan0 up
+	#Jacky.Yang 12-Feb-2009, WET-shared STA recovery only (never drop all AP clients on WPS timeout).
+	if [ "$NETWORK_TYPE" = "0" ]
+	then
+		ifconfig wlan0 down 2>/dev/null || true
+		ifconfig wlan0 up 2>/dev/null || true
+	fi
 fi
 
 if [ "$ACTION" = "$WPS_INTERNAL_STAT_MANUAL_AP_SELECT" ]
@@ -134,9 +137,10 @@ then
 		$WPS_CMD_SCRIPT stop
 		$WPS_CMD_SCRIPT start
 
-		cd $COMBINED_VER_PATH/web
-		./init_security.sh reactivate >/dev/null
-		cd -
+		if cd "$COMBINED_VER_PATH/web" 2>/dev/null; then
+			./init_security.sh reactivate >/dev/null 2>&1 || true
+			cd - >/dev/null 2>&1 || true
+		fi
 	fi
 
 	$DIAG_LOG "WPS: session done" 2>/dev/null || true

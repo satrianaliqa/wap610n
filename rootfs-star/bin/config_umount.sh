@@ -71,7 +71,7 @@ then
 	fi
 	SYS_ADDED=0
 	for key in SSH_Enabled Telnet_Enabled WirelessMgmtEnabled UPnP_Enabled SSHJ_Enabled SSHJ_User SSHJ_Host; do
-		if ! grep -q "^[ \t]*${key}[ \t]*=" "$CONFIG_MNT/sys.conf" 2>/dev/null; then
+		if ! awk -v k="$key" '$0 ~ "^[ \t]*" k "[ \t]*=" { f=1; exit } END { exit !f }' "$CONFIG_MNT/sys.conf" 2>/dev/null; then
 			val=""
 			found=0
 			if [ -f /tmp/sys.conf ]; then
@@ -102,17 +102,12 @@ then
 			SYS_ADDED=1
 		fi
 	done
-	[ "$SYS_ADDED" = "1" ] && cp -f "$CONFIG_MNT/sys.conf" /tmp/sys.conf 2>/dev/null || true
-
-	CUR_HASH=$(calc_config_hash)
-	if [ -n "$CUR_HASH" ] && [ -f "$CONFIG_HASH_FILE" ]; then
-		PREV_HASH=$(cat "$CONFIG_HASH_FILE" 2>/dev/null)
-		if [ "$CUR_HASH" = "$PREV_HASH" ]; then
-			rm -f "$ERR_FLAG" 2>/dev/null || true
-			echo " ($$) Configuration unchanged; skipping NOR flash write"
-			exit 0
-		fi
+	if [ "$SYS_ADDED" = "1" ]; then
+		cp -f "$CONFIG_MNT/sys.conf" /tmp/sys.conf.tmp.$$ 2>/dev/null && \
+		chmod 600 /tmp/sys.conf.tmp.$$ 2>/dev/null && \
+		mv -f /tmp/sys.conf.tmp.$$ /tmp/sys.conf 2>/dev/null || rm -f /tmp/sys.conf.tmp.$$
 	fi
+
 	if ! mount -o remount,ro "$CONFIG_MNT" 2>/dev/null; then
 		sleep 1
 		sync
@@ -124,6 +119,16 @@ then
 	fi
 	REMOUNTED_RO=1
 	sync
+
+	CUR_HASH=$(calc_config_hash)
+	if [ -n "$CUR_HASH" ] && [ -f "$CONFIG_HASH_FILE" ]; then
+		PREV_HASH=$(cat "$CONFIG_HASH_FILE" 2>/dev/null)
+		if [ "$CUR_HASH" = "$PREV_HASH" ]; then
+			rm -f "$ERR_FLAG" 2>/dev/null || true
+			echo " ($$) Configuration unchanged; skipping NOR flash write"
+			exit 0
+		fi
+	fi
 fi
 
 rm -f "$CONFIG_GZ" 2>/dev/null
@@ -141,8 +146,16 @@ then
 	REMOUNTED_RO=0
 fi
 
-# Never start an erase/write cycle with an image larger than mtdblock4 (128 KB).
-CONFIG_SIZE=`wc -c < "$CONFIG_GZ"`
+# Never start an erase/write cycle with an empty/invalid or oversized image (>128 KB).
+CONFIG_SIZE=`wc -c < "$CONFIG_GZ" 2>/dev/null | tr -d ' \t\r\n'`
+case "$CONFIG_SIZE" in
+	''|0|*[!0-9]*)
+		echo " ($$) Invalid compressed configuration size: '$CONFIG_SIZE'"
+		save_fail "config_umount: invalid compressed configuration size"
+		logger -t $$ "Invalid compressed configuration size: $CONFIG_SIZE"
+		exit 1
+		;;
+esac
 if [ "$CONFIG_SIZE" -gt "$CONFIG_MAX_SIZE" ]
 then
 	echo " ($$) Configuration image is too large: $CONFIG_SIZE bytes (max $CONFIG_MAX_SIZE)"

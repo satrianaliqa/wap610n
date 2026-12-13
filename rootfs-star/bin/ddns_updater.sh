@@ -111,13 +111,27 @@ run_once() {
         fi
     fi
     if [ -z "$resp" ] && command -v wget >/dev/null 2>&1; then
+        w_url="$url"
         if [ "$PROVIDER" = "duckdns" ]; then
-            resp=$(wget -q -O - "http://www.duckdns.org/update?domains=${HOSTNAME}&token=${TOKEN}&ip=" 2>/dev/null)
+            w_url="http://www.duckdns.org/update?domains=${HOSTNAME}&token=${TOKEN}&ip="
         elif [ -n "$auth" ] && [ "${url#http://}" != "$url" ]; then
-            resp=$(wget -q -O - "http://${USERNAME}:${PASSWORD}@${url#http://}" 2>/dev/null)
-        else
-            resp=$(wget -q -O - "$url" 2>/dev/null)
+            w_url="http://${USERNAME}:${PASSWORD}@${url#http://}"
         fi
+        w_out="/tmp/ddns.wget.$$"
+        : > "$w_out"
+        wget -q -O "$w_out" "$w_url" >/dev/null 2>&1 &
+        w_pid=$!
+        (
+            sleep 8
+            kill "$w_pid" 2>/dev/null || true
+            sleep 1
+            kill -9 "$w_pid" 2>/dev/null || true
+        ) </dev/null >/dev/null 2>&1 &
+        w_wd=$!
+        wait "$w_pid" 2>/dev/null || true
+        kill "$w_wd" 2>/dev/null || true
+        resp=$(cat "$w_out" 2>/dev/null)
+        rm -f "$w_out" 2>/dev/null || true
     fi
 
     clean_resp=$(printf '%s' "$resp" | tr '\r\n' '  ' | cut -c 1-80)

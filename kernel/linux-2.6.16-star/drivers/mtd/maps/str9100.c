@@ -130,7 +130,7 @@ static char *get_boot_env_param (char *param_name)
 /* ========================================================================
  * Table of CRC-32's of all single-byte values (made by make_crc_table)
  */
-unsigned long crc_table[] = {
+static unsigned long crc_table[] = {
   0x00000000L, 0x77073096L, 0xee0e612cL, 0x990951baL, 0x076dc419L,
   0x706af48fL, 0xe963a535L, 0x9e6495a3L, 0x0edb8832L, 0x79dcb8a4L,
   0xe0d5e91eL, 0x97d2d988L, 0x09b64c2bL, 0x7eb17cbdL, 0xe7b82d07L,
@@ -190,7 +190,7 @@ unsigned long crc_table[] = {
 #define DO4(buf)  DO2(buf); DO2(buf);
 #define DO8(buf)  DO4(buf); DO4(buf);
 
-unsigned long crc32 (unsigned long crc, const char *buf, int len)
+static unsigned long crc32 (unsigned long crc, const char *buf, int len)
 {
 	crc = crc ^ 0xffffffffL;
 	while (len >= 8)
@@ -336,6 +336,7 @@ static void __exit cleanup_str9100_mtd(void)
 #ifdef CONFIG_MTD_PARTITIONS
 		del_mtd_partitions(mymtd);
 #endif
+		del_mtd_device(mymtd);
 		map_destroy(mymtd);
 	}
 	if (str9100_map.virt)

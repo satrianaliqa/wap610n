@@ -149,21 +149,27 @@ if [ ! -e /tmp/init_failed ]; then (. ./mtlk_init_wls_apps.sh); fi
 # Run drvhlpr script
 if [ ! -e /tmp/init_failed ]
 then
-	DRVHLPR_COUNT=`ps | grep drvhlpr | grep -c -v grep`
-	if [ $DRVHLPR_COUNT = 0 ]
+	if ! pidof drvhlpr >/dev/null 2>&1
 	then
 		echo call drvhlpr
 		/bin/sh ./mtlk_drvhlpr.sh &
 	fi
 fi
 if [ ! -e /tmp/init_failed ]; then (. ./mtlk_init_route.sh 2); fi
+if [ ! -e /tmp/init_failed ] && [ -x /bin/router_apply.sh ]; then
+	/bin/router_apply.sh router >/dev/null 2>&1 || true
+	/bin/router_apply.sh qos >/dev/null 2>&1 || true
+fi
 
 #echo Dump errors
 # Dump errors (seen if the user has a serial interface)
-if [ -e /tmp/init_failed ]; then echo -e "\n\nInit failed, due to error:"; cat /tmp/init_failed; fi
-
-# raise the init-done flag (used by dhcp and wps for syncing)
-echo 1 > /tmp/init_done
+if [ -e /tmp/init_failed ]; then
+	echo -e "\n\nInit failed, due to error:"
+	cat /tmp/init_failed
+else
+	# raise the init-done flag only when reload succeeded
+	echo 1 > /tmp/init_done
+fi
 
 echo "Reload process has done" 
 

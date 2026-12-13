@@ -29,6 +29,13 @@ then
 fi
 
 PID=$1
+case "$PID" in
+	''|0|*[!0-9]*)
+		echo "config_lock: invalid PID '$PID'"
+		exit 2
+		;;
+esac
+RECLAIM_DIR=/tmp/config_lock.reclaim
 MAX_WAIT=20
 WAIT_COUNT=0
 
@@ -68,12 +75,17 @@ do
 
 	if ! kill -0 "$OLDPID" 2>/dev/null
 	then
-		# Stale lock - verify owner didn't change before removing
-		LOCKPID=`get_lock_owner`
-		if [ -n "$LOCKPID" ] && [ "$LOCKPID" = "$OLDPID" ]
+		# Serialize stale lock reclaim so two waiters never unlink a fresh owner's lock
+		if mkdir "$RECLAIM_DIR" 2>/dev/null
 		then
-			echo " ($PID) Removing stale config lock (OLD: $OLDPID)"
-			rm -f "$CONFIG_LOCKFILE"
+			LOCKPID=`get_lock_owner`
+			if [ -n "$LOCKPID" ] && [ "$LOCKPID" = "$OLDPID" ] && ! kill -0 "$LOCKPID" 2>/dev/null
+			then
+				echo " ($PID) Removing stale config lock (OLD: $OLDPID)"
+				rm -f "$CONFIG_LOCKFILE"
+			fi
+			rmdir "$RECLAIM_DIR" 2>/dev/null || true
+			WAIT_COUNT=`expr $WAIT_COUNT + 1`
 			continue
 		fi
 	fi

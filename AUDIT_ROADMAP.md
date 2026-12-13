@@ -1,10 +1,14 @@
-# Cisco Linksys WAP610N — Master Audit & Refactoring Roadmap
+# Cisco Linksys WAP610N — Master Stabilization & Engineering Roadmap
 
-Comprehensive tracking checklist synchronized with `testing` (`origin/testing`), covering bugs, security hardening, RAM/flash efficiency, and architecture across `rootfs-star/`, `apps/WebServer/`, `apps/`, `kernel/`, `devscripts/`, and `docker/`.
+Checklist pengembangan dan stabilisasi firmware yang tersinkronisasi dengan branch `testing` (`origin/testing`) untuk **Cisco Linksys WAP610N** (STR9100 FA526 ARMv4 @ 200 MHz, 32 MB SDRAM, 4 MiB NOR Flash, Linux `2.6.16-star`, GCC 3.4.6 uClibc).
 
 > [!IMPORTANT]
-> **Hardware Verification Note (`hostapd` / `hostapd_cli`)**:
-> Neither `hostapd` nor `hostapd_cli` currently exists in `vendor/mtlk/etc/`. Before production release, verify on physical WAP610N hardware whether WPA2-PSK AP / WPS AP mode operates via `ap_upper.bin` alone or requires restoring `hostapd` & `hostapd_cli` (`P0-12`).
+> **Arah Strategis — Jalur Stabilisasi Firmware (Bukan Pangkas Storage Ekstrem)**
+> Budget flash sudah sangat lega (`output/bootpImage` ≈ **2.55 MB** dari batas keras `3.625 MB`, tersisa **~1,098 KB headroom**). Oleh karena itu, prioritas utama proyek sekarang adalah **stabilitas operasional jangka panjang** — nol hang/deadlock, nol OOM pada 32 MB SDRAM, nol korupsi ConfigFS/NOR flash, nol race condition DHCP/WPS/Wi-Fi, dan recovery/flashing yang andal. Penghematan storage ekstrem (seperti menghapus aset `.asp` lama atau HNAP/Expat) diturunkan ke status **Opsional / Prioritas Rendah**.
+
+### Dokumen Pendukung
+- [`RECOVERY_AND_FLASHING_GUIDE.md`](RECOVERY_AND_FLASHING_GUIDE.md) — Panduan Reset via U-Boot (tanpa UART), pemulihan & flashing via UART `38400 8N1` / TFTP / Kermit, WebUI upgrade, dan checklist uji fisik.
+- [`STABILITY_ANALYSIS_NOTES.md`](STABILITY_ANALYSIS_NOTES.md) — Catatan rinci **19 temuan hardware-dependent** (`HW-K1..K7`, `HW-R1..R7`, `HW-W1..W6`) yang belum bisa dipastikan tanpa unit fisik WAP610N, lengkap dengan perintah verifikasi langsung di perangkat.
 
 ---
 
@@ -12,59 +16,51 @@ Comprehensive tracking checklist synchronized with `testing` (`origin/testing`),
 
 | Phase | Scope | Done | Total | Status |
 |---|---|---:|---:|---|
-| **Phase 0** | Critical Bugfixes, Regressions & Security Hardening | 11 | 12 | Done in Code (Pending HW Gate P0-12) |
-| **Phase 1** | RAM/Flash Quick Wins & Build Hygiene | 7 | 8 | Done (P1-07 Deferred) |
-| **Phase 2** | Runtime Modernization & Deep Optimization | 4 | 6 | In Progress (P2-01..04 Done, P2-05 Partial) |
-| **Phase 3** | Long-Term Post-GoAhead Architecture | 2 | 2 | Done on `testing` (`index.html` SPA + `wireless.c`/`wps.c` C89) |
-| **Total** | | **24** | **28** | |
+| **Phase 0** | Critical Bugfixes, Regressions & Security Hardening | 11 | 12 | Done in Code (Pending HW Gate `P0-12`) |
+| **Phase 1** | RAM/Flash Quick Wins & Build Hygiene | 7 | 8 | Done (`P1-07` Dropbear Deferred) |
+| **Phase 2** | Runtime Modernization & Baseline Efficiency | 4 | 6 | Core Done (`P2-05`/`P2-06` Backlog) |
+| **Phase 3** | Modern SPA WebUI & C89 Blob Replacement | 2 | 2 | Done on `testing` (`index.html` + `wireless.c`/`wps.c`) |
+| **Phase 4** | Forensik Tombol Reset & WebUI Flashing (`RF-01..07`) | 7 | 7 | Done in Code (Pending HW Verification) |
+| **Phase 5** | Deep Full-Stack Firmware Stabilization (`ST-01..24`) | 24 | 24 | Done in Code (CI Verified) |
+| **Total** | | **55** | **59** | |
 
 ---
 
-## Phase 0 — Hotfix Kritis & Security
+## Phase 5 — Stabilisasi Mendalam Full-Stack (Kernel, `mini-nat`, WebServer, Runtime)
 
-- [x] **P0-01** `remote_access.cgi` & `management.asp`: `action=status&_t=...` GET fix, `set -f`, POSIX `sed` Origin check, fail-closed `config_lock.sh`, `telnetd -l /bin/login`, Ed25519 persistence, `updateSshjPreview()` DOM XSS fix.
-- [x] **P0-02** `mtlk_upnpd_monitor.sh` / `remote_access.cgi`: `pgrep -f` / PID handling eliminating BusyBox 15-char `comm` `pidof`/`killall` process leaks.
-- [x] **P0-03** `config_save.sh`, `config_umount.sh`, `config_mount.sh`, `mtlk_set_config.tcl`, `config/mtdblock4-defaults/sys.conf`: fix `c6b7af1f` pipeline/BRE regressions, add `UPnP_Enabled`/`SSHJ_*` to `mtlk_set_config.tcl`, skip spurious NOR flash writes via `/tmp/.config_saved.hash`, default `Telnet_Enabled = 0`.
-- [x] **P0-04** `sshj_tunnel.sh` & `mtlk_init_start.sh`: atomic `/tmp/sshj_tunnel.lock`, watchdog-first `do_stop()`, interruptible `sleep 15`, loop re-validation, pinned `known_hosts` (no `-yy` MITM), `telnetd -l /bin/login`.
-- [x] **P0-05** Runtime Hardening: `flashdump` 0 KB OOM guard fix, `gui_wps_init.sh` `awk` backtick fix & `/dev/console` removal, `driver_api.tcl` command injection + `BridgeMode` fallback fix, `mtlk_init_route.sh` validated `/sbin/route`, `monitor_web.sh` LinuxThreads fix.
-- [x] **P0-06** `docker/verify-firmware.sh`: real payload `zlib.crc32` verification, fail hard on missing explicit `$1`, strict little-endian `00000012` Device ID, container `EXIT` unmount trap, `*.cgi` & `/bin/*` syntax checks.
-- [x] **P0-07** `apps/WebServer/LINUX/main.c`: input validators, DHCP empty `lanIP` fix, `SIGCHLD=SIG_DFL` in forked children, `/virtualtmp` removed, `Telnet_Enabled` fallback `"0"`.
-- [x] **P0-08** `apps/WebServer/management.c`: `SIGCHLD=SIG_DFL` in forked children (fixes `resetToDefault` factory reset), `Telnet_Enabled` fallback `"0"`.
-- [x] **P0-09** `apps/WebServer/{webs.c,default.c,cgi.c}`: `websDone()` keep-alive UAF/FD leak & per-request state leak fix, remove `WEBS_LOCAL_REQUEST` upload bypass, clear `WEBS_KEEP_ALIVE` on `Connection: close` / CGI.
-- [x] **P0-10** `apps/WebServer/{upldform.c,hnap_config_metalink.c}`: `burnState = error_e` on failure, `gBurnLock` mutex + `malloc()` copy for `gBurnThread`, remove `/dev/console` write, fix `MT_WriteRedirectScript` XSS/open-redirect, fix `MT_detect_link_with_ping` under `SIGCHLD=SIG_IGN`.
-- [x] **P0-11** `apps/WebServer/security.c` & `site_survey.asp`: username + password verification, fail-closed on empty `AdminPassword`, remove `WEBS_LOCAL_REQUEST` bypass, sysfs `getWLSBridgePort`, `sanitizeSiteSurvey()` XSS hardening.
-- [ ] **P0-12** Hardware verification: confirm AP WPA2-PSK & WPS AP operation on physical WAP610N (`hostapd` check).
+Audit menyeluruh terhadap seluruh subsistem kode sumber untuk menuntaskan bug stabilitas yang 100% dapat dibuktikan secara statis tanpa hardware fisik.
 
----
+### 5A. Kernel `2.6.16-star` & Driver Hardware STR9100
+- [x] **ST-01** `boards/star-6.7.2-mtlk-U-Media-vela/kernel/.config`: nonaktifkan `CONFIG_STR9100_SHNAT`, `CONFIG_STAR9100_SHNAT_PCI_FASTPATH`, dan `CONFIG_FAST_BRIDGE` (100% ABI-safe terhadap `vendor/mtlk/driver/mtlk.ko`; mencegah bypass `mini-nat`/Netfilter dan crash fast-path).
+- [x] **ST-02** `kernel/linux-2.6.16-star/include/linux/str9100/str9100_gpio.h` & `include/asm-arm/arch-str9100/star_intc.h`: ubah `INTC_CLEAR_EDGE_TRIGGER_INTERRUPT` / `HAL_INTC_CLEAR_EDGE_TRIGGER_INTERRUPT` dari RMW `|=` ke Write-1-to-Clear (`=`) agar clear 1 IRQ tidak menghapus edge-IRQ perangkat lain.
+- [x] **ST-03** `kernel/linux-2.6.16-star/drivers/char/str9100_gpio.c` & `apps/gpio_driver/gpioDevice.c`: perbaiki deadlock recursive spinlock pada `set_edgeintr`/`set_levelintr` (`str9100_gpio_write_direction_bit_unlocked`), inisialisasi register IRQ GPIO bersih saat boot, unmask + clear stale edge sebelum enable IRQ, lindungi `sysled_timer` dengan spinlock + `mod_timer` + arah output GPIO 2, tambah `*eof = 1` di `str9100_gpio_proc()`, dan hentikan kedip timer SYS LED saat `gpio_init`/`gpio_write` pada `SYSTEM_LED_GPIO`.
+- [x] **ST-04** `kernel/linux-2.6.16-star/drivers/mtd/maps/str9100.c`: jadikan `crc_table[]` & `crc32()` `static` (cegah bentrok simbol) dan tambahkan `del_mtd_device(mymtd)` pada `cleanup_str9100_mtd()`.
+- [x] **ST-05** `kernel/linux-2.6.16-star/drivers/net/str9100/star_gsw_phy.c`: inisialisasi `phy_id = 0` dan periksa nilai balik MDIO read di `std_phy_power_down()` agar kegagalan baca MDIO tidak memaksa PHY ke 10M Half-Duplex.
+- [x] **ST-06** `kernel/linux-2.6.16-star/drivers/net/str9100/star_gsw.c`: ganti `disable_irq()` → `disable_irq_nosync()` di dalam `star_gsw_receive_isr()`, hapus flag `NETIF_F_HW_VLAN_RX` & dummy callback tak terimplementasi agar `8021q.ko` memakai jalur VLAN software yang valid, dan tambah `*eof = 1` di `star_gsw_read_proc()`.
 
-## Phase 1 — Quick Wins RAM/Flash & Build Hygiene
+### 5B. NAT/Firewall (`mini-nat`) & GoAhead WebServer C89
+- [x] **ST-07** `packages/mini-nat/mini_nat.c` & `Makefile.pkg`: izinkan `UDP dport 68` pada `cfg->wan_if` sebelum SPI drop & DMZ DNAT (perbaiki WAN DHCP `RENEWING`/`REBINDING` yang sebelumnya terblokir SPI/DMZ), evaluasi `replace_table("nat")` dan `replace_table("filter")` tanpa short-circuit, dan tambah `-D_LINUX_CONFIG_H`.
+- [x] **ST-08** `apps/WebServer/LINUX/main.c`: perbaiki heap memory leak permanen `setenv("TZ")` pada `/api/state.json`, perbaiki pencocokan interface `/api/wifi.json` (`strcmp` alih-alih `strstr` yang salah cocok ke `eth0.X`), naikkan batas buffer `/api/clients.json` (`180` → `256`), cegah `safeFormNetworkBasic()` membunuh WAN `udhcpc`/menghapus default route & `/tmp/resolv.conf` pada mode Router/WISP, ganti `popen(iwconfig)` di `safeAspGetBSSID` ke zero-fork `readLiveWlanIoctl()`, alihkan `isWaitOtherProcessBusy`/`setWaitOtherProcess` ke monotonic `/proc/uptime` (aman dari lompatan NTP), dan reset `SIGPIPE=SIG_DFL` pada child proses.
+- [x] **ST-09** `apps/WebServer/management.c`: reset `signal(SIGPIPE, SIG_DFL)` pada seluruh 3 jalur `fork()` child.
+- [x] **ST-10** `apps/WebServer/wireless.c`: tambah `#include <signal.h>`, reset `SIGCHLD` + `SIGPIPE` di `wlCloseInheritedFds()`, perbaiki `WepEncryption` + `Authentication` pada WEP AP, hapus spawn ganda `hostapd` di `wlApplySecurityCommon` (delegasi ke `init_security.sh`), perbaiki respon kosong 0-byte pada `stationMode`/invalid `nowMode`, NUL-terminate `nextNl` di `formUpdateLinkStatus`, dan cocokkan BSSID `"Auto"` di `aspGetRadioInfo`.
+- [x] **ST-11** `apps/WebServer/wps.c`: perbaiki WPS mode AP pada `formStartWPS` (`conf_via_pbc`/`conf_via_pin` untuk AP vs `get_conf_via_*` untuk STA), jalankan `gui_wps_init.sh stop` di background pada `formCleanWPSFailTemp` (hilangkan freeze HTTP 5 detik), clamp `elapsed >= 120L` (cegah integer overflow 32-bit), serta validasi `WPS_BSSID_USAGE` + lock saat menulis `wlan0.conf` & sync `/tmp`.
 
-- [x] **P1-01** Consolidate shell `sys.conf` / config parsers and CGI Same-Origin check into shared zero-fork `/lib/wap610n_conf.sh` (eliminates BusyBox 1.8.1 `sed` `https\?://` 403 POST bug and 60+ `awk`/`sed` forks per request; C side `websPreserveCustomSysConf` already unified on `testing`).
-- [x] **P1-02** Fix `RD_BLOCKS` calculation in `devscripts/net-ver-mkrootfs.sh` from 4 KB `du -sk` to 1 KB block sum (~750 KB–1 MB SDRAM saved).
-- [x] **P1-03** Deduplicate 63 identical `ProgModel_*.bin` files during staging via relative symlinks (585 KB SDRAM saved).
-- [x] **P1-04** Remove verified dead files from `rootfs-star/` & webroot (`lsof`, `libz.so*`, `libproc`+`vmstat`, `libnsl`, `librt`, `mtlkutils.js`, `mtlkcommon.js`, `mtlk_wps_cmd_umedia.tcl`, leaked `LICENSE`/`README.md`; **keeping `bin/tc` and `8021q.ko` + `vconfig`** for QoS/VLAN).
-- [x] **P1-05** Pin safe 4 MB LZMA dictionary (`--lzma1=dict=4MiB` / `-5` fallback) in `devscripts/net-ver-mkrootfs.sh`.
-- [x] **P1-06** Remove dead `MTLK_APPS` (`e2fsprogs-1.40.4`, `detected_BrLoop`, `mtlk_vb_upnpd`), untrack prebuilt/cross-arch binaries (`mkcsum`, `libexpat.so`, `webs`, busybox host tools), fix `mkbootp.sh` double `zImage` rebuild, fix `make_nv.sh clean` symlink & `ENVIRON` in `net-ver-mkrootfs.sh`.
-- [-] **P1-07** Upgrade Dropbear `2022.83` → `2024.86`+ / `2025.87` *(Ditunda sesuai arahan user: fokus stabilitas & RAM dulu; sudah diterapkan `-ffunction-sections -fdata-sections -Wl,--gc-sections` & hapus `dropbearconvert` pada `2022.83`)*.
-- [x] **P1-08** Fix `get_env_param.c` & `set_env_param.c` CRC32 ordering, `hnap_wps_status_monitor.c` `retry` reset & atomic write, `u-boot-1.1.4/mkuboot.sh` `umedia` target, and `AGENTS.md`/`boards/.../README.md` `STR9100 (FA526)` docs.
+### 5C. `init_security.sh`, ConfigFS, QoS, CGIs & DDNS
+- [x] **ST-12** `rootfs-star/root/mtlk/web/init_security.sh`: perbaiki path salah fatal `WPA_CONFIG_DIR` (`/mnt/jffs2/etc` → `/mnt/jffs2`), `WPA_APP_DIR` (`/mnt/jffs2/etc` → `/root/mtlk/etc`), dan `SAVED_CONFIGS_DIR` (`/mnt/jffs/saved_configs` → `/root/mtlk/saved_configs`), tambahkan `config_lock.sh` + atomic `.tmp.$$` write, cek kegagalan `write_supplicant_conf`, perbaiki kondisi `NO_SAVE=0` agar `reactivate` tidak balapan flash save, dan hapus dump plaintext PSK (`cat "$WPA_CONF_FILE"`) serta write `/dev/console`.
+- [x] **ST-13** `rootfs-star/bin/config_lock.sh`: validasi PID numerik positif, serialisasi reclaim lock basi via `mkdir /tmp/config_lock.reclaim` (cegah hapus lock aktif akibat race), dan increment `WAIT_COUNT` agar tidak spin tak terbatas.
+- [x] **ST-14** `rootfs-star/bin/config_umount.sh`, `config_mount.sh`, `config_save.sh`: ganti `grep "^[ \t]*"` (terkena bug BusyBox 1.8.1) dengan `awk`, remount RO + `sync` *sebelum* `calc_config_hash`, validasi numerik `CONFIG_SIZE > 0`, tambah `trap` unlock & abort jika `umount` gagal di `config_mount.sh` (jangan pernah timpa `/tmp/fs.img` yang masih ter-mount!), dan atomic copy `/tmp/{sys,wlan0}.conf`.
+- [x] **ST-15** `rootfs-star/bin/wan_udhcpc.sh`, `router_apply.sh`, `root/mtlk/etc/qos_d.sh`: tambah `set -f`, validasi IPv4 & skip churn route/ifconfig saat `renew` tidak berubah; selaraskan `ip_conntrack_max=1536` & `tcp_timeout_established=900` dengan `sysctl.conf`; turunkan limit `pfifo` QoS `100/1100/800/50` (~4.1 MB RAM!) → `32/128/96/32` (~576 KB maks).
+- [x] **ST-16** `rootfs-star/root/mtlk/web/cgi-bin/router_ctl.cgi`: perbaiki seluruh 8 titik bug BusyBox 1.8.1 `sed [ \t]` (yang merusak kata berawalan/berakhiran huruf `'t'` seperti `telnet`/`myhost`!) memakai zero-fork `wap_trim_ws` & `tr`; perbaiki `set_conf_kv` agar gagal dengan aman tanpa mengosongkan `sys.conf`/`wlan0.conf`; perbaiki cleanup `atomic_write` & atomic `sync_sys_and_wlan`; ubah `lock_cfg` menjadi fail-closed + `trap 'unlock_cfg' 0`; urutkan `config_save.sh` di `quick_setup` setelah `init_security.sh reactivate`.
+- [x] **ST-17** `rootfs-star/root/mtlk/web/cgi-bin/diagnostics.cgi` & `rootfs-star/bin/ddns_updater.sh`: bungkus `ping`/`traceroute` (`-q 1 -m 10 -w 1`) dalam timeout watchdog 15 detik dan bungkus fallback BusyBox `wget` DDNS dalam timeout 8 detik agar server HTTP single-thread GoAhead tidak pernah hang permanen.
 
----
-
-## Phase 2 — Modernisasi Runtime & Optimasi Mendalam
-
-- [x] **P2-01** Unify `.github/workflows/compile.yml` and `docker/compile.sh` via shared `docker/container-build.sh`, support `SOURCE_DATE_EPOCH` reproducible ramdisk timestamps, and eliminate 156+ boot/runtime forks in `mtlk_init_wls.sh`/`mtlk_carrier_detect.sh` + `--gc-sections` on `webs`.
-- [x] **P2-02** Extended `timesync.sh` retry schedule + `--once` lockdir and `dhcp.tcl` `bound`/`renew` trigger.
-- [x] **P2-03** Trim unused BusyBox 1.8.1 applets, remove dead `swapoff` in `inittab`, and enable `CONFIG_FEATURE_PREFER_APPLETS` + `CONFIG_MONOTONIC_SYSCALL` + `CONFIG_NSLOOKUP`.
-- [x] **P2-04** Rebuild OpenSSL 0.9.8a (`-Os -march=armv4 -msoft-float`, verified `no-*` algos), Expat (`-Os`), and ABI-safe `kernel/.config` (`CONFIG_CC_OPTIMIZE_FOR_SIZE=y`, `noop` scheduler, prune unused net/fs bloat) + 32 MB `sysctl.conf` & runtime fork/poll relief (`mtlk_init_start.sh`, `wpsCleanTempClock.sh`, `mtlk_stp.sh`, `sysmon`).
-- [ ] **P2-05** Stop ASP-parsing static `.js` files (restrict `.js` ASP parsing to `func.js` in `webs.c`/`default.c`), add CSRF protection on `/goform/*` *(pending)*.
-- [ ] **P2-06** Reconcile uClibc `0.9.28` vs `0.9.29` skew and prune dead repo bloat (`toolchain/`, `stdc++.h.gch`, dead OEM app trees).
-
----
-
-## Phase 3 — Visi Jangka Panjang (Pasca-GoAhead Legacy)
-
-- [x] **P3-01** Replace `wireless.o` and `wps.o` proprietary blobs with C89 (`USE_BLOB_WIRELESS=0`, `USE_BLOB_WPS=0` on `testing`; remaining 5 blobs optional).
-- [x] **P3-02** Compact SPA WebUI (`rootfs-star/root/mtlk/web/index.html`) + zero-fork `/api/state.json` & diagnostics CGI implemented on `testing`.
+### 5D. Runtime Driver Reload, WPS, Linkstat, DHCP & Pembersihan `/dev/console`
+- [x] **ST-18** `rootfs-star/root/mtlk/etc/reload_mtlk_driver.sh`: ganti `ps | grep drvhlpr` (yang salah cocok ke `mtlk_drvhlpr.sh`) dengan `pidof drvhlpr`, terapkan ulang `/bin/router_apply.sh router` & `qos` pasca-reload, dan hanya buat `/tmp/init_done` jika tidak ada `/tmp/init_failed`.
+- [x] **ST-19** `rootfs-star/root/mtlk/etc/mtlk_wps_event.sh`: batasi `ifconfig wlan0 down/up` saat WPS timeout hanya untuk mode STA (`NETWORK_TYPE=0`) agar tidak memutus semua klien AP, tambah `2>/dev/null` dan guard `cd`.
+- [x] **ST-20** `rootfs-star/root/mtlk/etc/WPS_PBC.sh`: ganti lock ke atomic `ln -s "$$"` dengan reclaim ter-serialisasi dan hapus `/dev/gpio0` (Power LED!) dari daftar fallback tombol WPS.
+- [x] **ST-21** `rootfs-star/root/mtlk/etc/mtlk_restart_wps.sh`: beri jeda `usleep` sebelum `kill -9 wsccmd`, hentikan `hostapd` secara bersih, tunggu FIFO `[ -p /tmp/WPS_CMD ]` hingga 5 detik sebelum membuka `/tmp/init_done`, dan guard `mtlk_drvhlpr.sh` dengan `pidof drvhlpr`.
+- [x] **ST-22** `rootfs-star/root/mtlk/etc/umedia_kill_process.sh` & `mtlk_linkstat_event.sh` & `dhcp_timer.sh`: lewati proses zombie (`Z`) di `umedia_kill_process.sh` (hilangkan hang 10 detik), deduplikasi `dhcp_timer.sh` via `/tmp/dhcp_timer.pid`, pindahkan `sleep 10` + `force_ethpc_renew_ip` ke background subshell dengan cek ulang status link, hapus skrip mati `mtlk_linkstat_event_jacky.sh`.
+- [x] **ST-23** `rootfs-star/etc/udhcpc/dhcp.tcl`: perbaiki `route del default gw 0.0.0.0` → `route del default dev $iface`, buat `auto_ap_turn_off` fail-closed + cek ukuran non-zero agar tidak pernah mengosongkan `sys.conf`, validasi integer pada `advance_retry_count`, kill `udhcpc` lama saat `startup`, strip `\r` di `get_parameter`, batasi ukuran `/tmp/dhcp.log` ≤ 32 KB, dan masukkan `ls /dev/pts` ke dalam guard `/tmp/dhcp-dbg-telnet`.
+- [x] **ST-24** (`DEV-A1`) Bersihkan seluruh write blocking `> /dev/console` dan kebocoran plaintext PSK pada skrip runtime aktif (`init_security.sh`, `mtlk_linkstat_event.sh`, `umedia_kill_process.sh`, `dhcp.tcl`, `dhcp_timer.sh`, `del_wps_temp.sh`, `mtlk_wps_cmd.tcl`, `update_security.tcl`).
 
 ---
 
@@ -72,35 +68,46 @@ Comprehensive tracking checklist synchronized with `testing` (`origin/testing`),
 
 Panduan lengkap recovery tanpa UART (U-Boot power-on reset), via UART `38400 8N1`, dan checklist uji hardware fisik terdokumentasi di [`RECOVERY_AND_FLASHING_GUIDE.md`](RECOVERY_AND_FLASHING_GUIDE.md).
 
-- [x] **RF-01** `apps/gpio_driver/gpioDevice.c`: tunda sampling pertama `gpio_pbc_start()` sebesar 75 ms via `pbc_timer` (bukan T=0 ms dalam ISR) dan tambah toleransi *contact bounce* 3 sampel (`~225 ms`) khusus `RESET_DFT_GPIO` (`GPIO 3`) agar mikroswitch tua tidak batal reset.
-- [x] **RF-02** `rootfs-star/root/mtlk/etc/mtlk_restore_defaults.sh`: hapus seluruh config custom `/mnt/jffs2/{router,vlan,routes,qos,portfwd,ddns,watchdog,led,tz}.conf`, `rc.local`, `dropbear/{authorized_keys,known_hosts}`, dan `/tmp/managed_*` agar factory reset benar-benar mengembalikan Bridge AP bersih (`192.168.1.1`).
-- [x] **RF-03** `apps/WebServer/upldform.c`: hentikan pembunuhan `mtlk_pbc_reboot.sh` saat upgrade firmware (sehingga tombol Reset tetap hidup bila upgrade gagal).
-- [x] **RF-04** Dokumentasikan U-Boot power-on hard reset (`check_restore_default 3` → `erase 0x103E0000 +20000` saat tombol Reset ditahan 6–8 detik dari kondisi mati) & UART recovery di `RECOVERY_AND_FLASHING_GUIDE.md`.
-- [x] **RF-05** `apps/WebServer/webs.c`: perbaiki `websVerifyUploadAuth()` agar mendukung **Basic Auth & Digest Auth** (`websCalcDigest`) serta fallback baca `AdminPassword`/`Password` dari `/mnt/jffs2/sys.conf` dan `/tmp/sys.conf`.
-- [x] **RF-06** `apps/WebServer/webs.c`: drop kernel page cache (`/proc/sys/vm/drop_caches`) sebelum `malloc()` upload firmware, dengan fallback otomatis `killall upnpd udhcpc wpa_supplicant wsccmd` + retry `malloc()` sekali pada 32 MB SDRAM.
-- [x] **RF-07** `apps/WebServer/upldform.c` & `rootfs-star/root/mtlk/web/index.html`: flush `fflush`/`fsync`/`BLKFLSBUF` tiap **256 KB** saat burn `/dev/mtdblock2` (hemat ~2.8 MB peak RAM dirty cache), hapus spawn `tclsh` (`mtlk_wps_cmd.tcl stop`) saat memegang buffer 3 MB, dan kembalikan pesan `error=...` asli ke SPA `index.html`.
+- [x] **RF-01** `apps/gpio_driver/gpioDevice.c`: tunda sampling pertama `gpio_pbc_start()` sebesar 75 ms via `pbc_timer` dan tambah toleransi *contact bounce* 3 sampel (`~225 ms`) khusus `RESET_DFT_GPIO` (`GPIO 3`).
+- [x] **RF-02** `rootfs-star/root/mtlk/etc/mtlk_restore_defaults.sh`: hapus seluruh config custom `/mnt/jffs2/{router,vlan,routes,qos,portfwd,ddns,watchdog,led,tz}.conf`, `rc.local`, `dropbear/{authorized_keys,known_hosts}`, dan `/tmp/managed_*`.
+- [x] **RF-03** `apps/WebServer/upldform.c`: hentikan pembunuhan `mtlk_pbc_reboot.sh` saat upgrade firmware.
+- [x] **RF-04** Dokumentasikan U-Boot power-on hard reset (`check_restore_default 3` → `erase 0x103E0000 +20000`) & UART recovery di `RECOVERY_AND_FLASHING_GUIDE.md`.
+- [x] **RF-05** `apps/WebServer/webs.c`: `websVerifyUploadAuth()` mendukung **Basic Auth & Digest Auth** (`websCalcDigest`) serta fallback baca `AdminPassword`/`Password` dari `/mnt/jffs2/sys.conf` dan `/tmp/sys.conf`.
+- [x] **RF-06** `apps/WebServer/webs.c`: drop kernel page cache sebelum `malloc()` upload firmware, dengan fallback otomatis `killall upnpd udhcpc wpa_supplicant wsccmd` + retry `malloc()` sekali pada 32 MB SDRAM.
+- [x] **RF-07** `apps/WebServer/upldform.c` & `rootfs-star/root/mtlk/web/index.html`: flush `fflush`/`fsync`/`BLKFLSBUF` tiap **256 KB** saat burn `/dev/mtdblock2`, hapus spawn `tclsh` saat memegang buffer 3 MB, dan kembalikan `error=...` asli ke SPA `index.html`.
 
 ---
 
-## Backlog Pengembangan & Refactoring Selanjutnya (Prioritas Stabilitas & 32 MB SDRAM)
+## Phase 0–3 — Fondasi Sebelumnya (Ringkasan)
 
-Daftar rinci pekerjaan lanjutan yang siap dieksekusi bertahap (dapat dikerjakan tanpa hardware fisik untuk Batch A–C, dan dilanjutkan Hardware Gate begitu unit fisik tersedia):
+### Phase 0 — Hotfix Kritis & Security
+- [x] **P0-01..P0-11** Hardening `remote_access.cgi`, `mtlk_upnpd_monitor.sh`, ConfigFS hash/lock, `sshj_tunnel.sh`, runtime hardening, `verify-firmware.sh` 6-stage QA, `main.c`/`management.c`/`webs.c`/`upldform.c`/`security.c` C89 fixes.
+- [ ] **P0-12** Hardware verification: konfirmasi operasi AP WPA2-PSK & WPS AP pada WAP610N fisik (`HW-W5` di `STABILITY_ANALYSIS_NOTES.md`).
 
-### Batch A — Responsivitas CPU 200 MHz & Eliminasi Spaghetti Runtime Scripts
-- [ ] **DEV-A1** Bersihkan ~100 sisa write blocking `> /dev/console` di `init_security.sh`, `mtlk_linkstat_event.sh`, `mtlk_wps_cmd.tcl`, `mtlk_wps_event.sh`, `dhcp.tcl`, `dhcp_timer.sh`, `del_wps_temp.sh`, `umedia_kill_process.sh`; audit & hapus dead script `mtlk_linkstat_event_jacky.sh`.
-- [ ] **DEV-A2** Pecah monolith `rootfs-star/root/mtlk/web/cgi-bin/router_ctl.cgi` (`1,325` baris) menjadi dispatcher ringan (~120 baris) + modul *lazy-load* per domain di `/root/mtlk/web/cgi-bin/lib/*.sh` agar BusyBox `ash` tidak mem-parse 1,300+ baris tiap 1 HTTP request.
-- [ ] **DEV-A3** Refactor `rootfs-star/etc/udhcpc/dhcp.tcl` ke `/bin/sh` murni (memanfaatkan `/lib/wap610n_conf.sh`) agar setiap DHCP renew lease tidak lagi memuat interpreter `tclsh` (`104 KB`) ke SDRAM.
+### Phase 1 — Quick Wins RAM/Flash & Build Hygiene
+- [x] **P1-01..P1-06, P1-08** Shared zero-fork `/lib/wap610n_conf.sh`, fix `RD_BLOCKS`, dedup `ProgModel_*.bin`, hapus file mati, LZMA 4 MiB dict, hapus `MTLK_APPS` mati, fix `get_env_param`/`set_env_param`/`mkuboot.sh`.
+- [-] **P1-07** Upgrade Dropbear `2022.83` *(Ditunda sesuai arahan user: fokus stabilitas, bukan churn versi SSH)*.
 
-### Batch B — Penghematan SDRAM Tambahan (~250–550 KB)
-- [ ] **DEV-B1** Tambah opsi compile-time `ENABLE_HNAP=0` di `apps/WebServer/LINUX/Makefile` untuk mematikan HNAP legacy (`hnap_config_metalink.c` 2,887 baris + `device_discover.c` 1,605 baris + `xml_tree.c`), membuang `um.o`/`umui.o`/`emfdb.o` yang tidak dipakai (`UMSW` kosong), dan mengevaluasi pelepasan `libexpat.so.1.5.2` (~175 KB SDRAM) bila tidak ada pemakai lain.
-- [ ] **DEV-B2** Evaluasi pemangkasan file `.asp` & aset gambar OEM lama (~320 KB) yang sudah sepenuhnya tergantikan oleh SPA `rootfs-star/root/mtlk/web/index.html`.
+### Phase 2 & 3 — Modernisasi Runtime & SPA WebUI
+- [x] **P2-01..P2-04** Unified `docker/container-build.sh` + `SOURCE_DATE_EPOCH`, `timesync.sh`, BusyBox diet + `PREFER_APPLETS` + `MONOTONIC_SYSCALL`, OpenSSL/Expat/Kernel `-Os` + 32 MB `sysctl.conf`.
+- [x] **P3-01..P3-02** C89 `wireless.c` + `wps.c` (`USE_BLOB_WIRELESS=0`, `USE_BLOB_WPS=0`) & SPA `index.html` + `/api/state.json`.
 
-### Batch C — Modularisasi C, Kebersihan Repo (`P2-06`) & CSRF `/goform/*` (`P2-05`)
-- [ ] **DEV-C1** Pecah monolith `apps/WebServer/LINUX/main.c` (`3,654` baris) menjadi `api_json.c` (endpoint `/api/*.json`) dan `sysconf_util.c` (helper baca/tulis config & validasi).
-- [ ] **DEV-C2** (`P2-05`) Tambah cek Same-Origin (`Origin`/`Referer` vs `Host`) ringan pada handler POST `/goform/*` di `webs.c` / `form.c`.
-- [ ] **DEV-C3** (`P2-06`) Pangkas dead repo bloat (~75+ MB: `toolchain/` 55 MB, `apps/e2fsprogs-1.40.4/` 14 MB, `apps/wpa_supplicant-0.5/` 3.8 MB, `apps/Intel-WPS/` 2.6 MB, `apps/mtlk_vb_upnpd/`, `apps/detected_BrLoop/`) & selaraskan catatan uClibc `0.9.28`/`0.9.29`.
+---
 
-### Hardware Gate — Menunggu Akses Unit Fisik WAP610N
-- [ ] **HW-01** (`P0-12`) Verifikasi mode AP WPA2-PSK (AES) & WPS di hardware fisik (pastikan apakah `ap_upper.bin` cukup tanpa `hostapd`).
-- [ ] **HW-02** Ambil output `dmesg` untuk mengidentifikasi 2–4 file `ProgModel_*.bin` yang benar-benar dimuat `mtlk.ko` di `HWTYPE=B5`, lalu pangkas 90+ `ProgModel_*` board lain (**estimasi hemat ~1.0–1.1 MB SDRAM permanen**, menurunkan ramdisk ext2 dari `8,192 KB` → `~6,912–7,168 KB`!).
-- [ ] **HW-03** Uji tombol Reset fisik (tahan 4 detik saat Linux menyala & 7 detik saat power-on U-Boot), uji WebUI firmware upgrade end-to-end, dan rekam baseline `free` / `sysmon` di hardware nyata.
+## Backlog Lanjutan — Jalur Stabilisasi Firmware
+
+### Prioritas 1 — Stabilitas Runtime & Maintainability (Dapat Dikerjakan Tanpa Hardware)
+- [ ] **STB-01** (`DEV-A3`) Refactor `rootfs-star/etc/udhcpc/dhcp.tcl` ke `/bin/sh` murni (memanfaatkan `/lib/wap610n_conf.sh`) agar setiap DHCP renew tidak perlu memuat `tclsh` (`104 KB`) ke SDRAM dan lebih mudah diaudit/dirawat.
+- [ ] **STB-02** (`DEV-A2`) Pecah monolith `rootfs-star/root/mtlk/web/cgi-bin/router_ctl.cgi` (`1,350+` baris) menjadi dispatcher ringan (~120 baris) + modul *lazy-load* per domain di `/root/mtlk/web/cgi-bin/lib/*.sh` untuk memangkas waktu parsing `ash` di CPU 200 MHz.
+- [ ] **STB-03** (`DEV-C1`) Pecah monolith `apps/WebServer/LINUX/main.c` (`3,650+` baris) menjadi `api_json.c` dan `sysconf_util.c` agar mudah diaudit dan bebas regresi.
+- [ ] **STB-04** (`P2-05`) Tambah proteksi Same-Origin ringan (`Origin`/`Referer` vs `Host`) pada `/goform/*` di `webs.c` / `form.c`.
+- [ ] **STB-05** (`P2-06`) Audit & bersihkan dead repo bloat di source tree (bukan runtime flash) serta selaraskan catatan uClibc `0.9.28`/`0.9.29`.
+
+### Prioritas 2 — Hardware Gate (Begitu Unit Fisik WAP610N Tersedia)
+- [ ] **HW-01** Jalankan paket diagnostik di [`STABILITY_ANALYSIS_NOTES.md`](STABILITY_ANALYSIS_NOTES.md) dan verifikasi `HW-W5` (`P0-12` AP WPA2-PSK/WPS), `HW-R2` (`gunzip /dev/mtdblock4`), `HW-K1` (`arch_idle` vs CFI NOR save), `HW-K3` (`eth0 down/up` + MDIO), dan `HW-W1` (`iwconfig`/`iwlist`/`mtdump` parsing).
+- [ ] **HW-02** Uji tombol Reset fisik (4 detik Linux runtime & 7 detik U-Boot power-on), uji WebUI firmware upgrade end-to-end, dan uji soak stability 24 jam (pantau `VmRSS` `webs`, `free`, `dmesg`, `config_save.sh`).
+
+### Prioritas Rendah / Opsional (Hemat Storage Ekstrem — Tidak Mendesak)
+- [ ] **OPT-01** (`DEV-B1`) Opsi compile-time `ENABLE_HNAP=0` di `apps/WebServer/LINUX/Makefile` & evaluasi pelepasan `libexpat.so.1.5.2` (~175 KB SDRAM) bila HNAP tidak dipakai.
+- [ ] **OPT-02** (`DEV-B2`) Pangkas file `.asp` & gambar OEM lama (~320 KB) setelah 100% fitur diverifikasi di SPA `index.html`.
+- [ ] **OPT-03** (`HW-W6`) Pangkas `ProgModel_*.bin` board lain setelah nama file aktual `HWTYPE=B5` terkonfirmasi dari `dmesg` fisik (~1.0 MB SDRAM tambahan).

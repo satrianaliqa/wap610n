@@ -4,10 +4,10 @@
 
 	tc qdisc add dev wlan0 root handle 1: prio bands 4
 
-	tc qdisc add dev wlan0 parent 1:1 handle 10: pfifo limit 100
-	tc qdisc add dev wlan0 parent 1:2 handle 20: pfifo limit 1100
-	tc qdisc add dev wlan0 parent 1:3 handle 30: pfifo limit 800
-	tc qdisc add dev wlan0 parent 1:4 handle 40: pfifo limit 50
+	tc qdisc add dev wlan0 parent 1:1 handle 10: pfifo limit 32
+	tc qdisc add dev wlan0 parent 1:2 handle 20: pfifo limit 128
+	tc qdisc add dev wlan0 parent 1:3 handle 30: pfifo limit 96
+	tc qdisc add dev wlan0 parent 1:4 handle 40: pfifo limit 32
 
 	tc filter add dev wlan0 parent 1:0 protocol ip prio 1 u32 match ip tos 224 0xff flowid 1:1
 	tc filter add dev wlan0 parent 1:0 protocol ip prio 1 u32 match ip tos 192 0xff flowid 1:1

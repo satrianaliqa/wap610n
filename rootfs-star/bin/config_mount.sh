@@ -35,17 +35,33 @@ then
 	exit 1
 fi
 
+LOCK_HELD=1
+release_mount_lock() {
+	if [ "$LOCK_HELD" = "1" ]; then
+		config_unlock.sh $$ >/dev/null 2>&1 || true
+		LOCK_HELD=0
+	fi
+}
+trap 'release_mount_lock' 0
+trap 'exit 130' 1 2 15
+
 # Check if already mounted - since config_umount.sh now preserves the mount,
 # ensure rw mode and return success immediately if valid.
 if grep -q " $CONFIG_MNT " /proc/mounts 2>/dev/null || mount | grep -q "$CONFIG_MNT"
 then
 	mount -o remount,rw "$CONFIG_MNT" 2>/dev/null || true
-	if [ -e "$CONFIG_MNT/wlan0.conf" ]
+	if [ -s "$CONFIG_MNT/wlan0.conf" ] && [ -s "$CONFIG_MNT/sys.conf" ]
 	then
-		config_unlock.sh $$
+		release_mount_lock
 		exit 0
 	fi
-	umount "$CONFIG_MNT" 2>/dev/null || true
+	if ! umount "$CONFIG_MNT" 2>/dev/null
+	then
+		echo " ($$) Failed unmounting corrupted $CONFIG_MNT; refusing to overwrite live loopback image"
+		$DIAG_LOG "config_mount: umount failed on invalid mount; aborting" 2>/dev/null || true
+		logger -t $$ "config_mount: umount failed on invalid mount"
+		exit 1
+	fi
 fi
 
 echo " ($$) Mounting configuration filesystem"
@@ -79,7 +95,6 @@ then
 		echo " ($$) Failed mounting factory default configuration filesystem"
 		$DIAG_LOG "config_mount: failed to mount factory configuration filesystem" 2>/dev/null || true
 		logger -t $$ "Failed mounting factory default configuration filesystem"
-		config_unlock.sh $$
 		exit 1
 	fi
 	RESTORE_DEFAULTS=1
@@ -93,7 +108,7 @@ else
 fi
 
 # Release lock (before restore defaults - because that can call mount recursively)
-config_unlock.sh $$
+release_mount_lock
 
 
 # Copy default params if needed

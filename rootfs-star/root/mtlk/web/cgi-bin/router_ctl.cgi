@@ -195,28 +195,52 @@ set_conf_kv() {
     val="$3"
     tmp_f="${target}.tmp.$$"
     if [ -f "$target" ]; then
-        awk -v k="$key" '$0 !~ "^[ \t]*" k "[ \t]*=" { print }' "$target" > "$tmp_f" 2>/dev/null || : > "$tmp_f"
+        if ! awk -v k="$key" '$0 !~ "^[ \t]*" k "[ \t]*=" { print }' "$target" > "$tmp_f" 2>/dev/null; then
+            rm -f "$tmp_f" 2>/dev/null || true
+            return 1
+        fi
     else
         : > "$tmp_f"
     fi
-    printf '%s = %s\n' "$key" "$val" >> "$tmp_f" 2>/dev/null || true
+    if ! printf '%s = %s\n' "$key" "$val" >> "$tmp_f" 2>/dev/null; then
+        rm -f "$tmp_f" 2>/dev/null || true
+        return 1
+    fi
     chmod 600 "$tmp_f" 2>/dev/null || true
-    mv -f "$tmp_f" "$target" 2>/dev/null || true
+    if ! mv -f "$tmp_f" "$target" 2>/dev/null; then
+        rm -f "$tmp_f" 2>/dev/null || true
+        return 1
+    fi
+    return 0
 }
 
 atomic_write() {
     target="$1"
     mode="$2"
     tmp_f="${target}.tmp.$$"
-    cat > "$tmp_f" 2>/dev/null || return 1
+    if ! cat > "$tmp_f" 2>/dev/null; then
+        rm -f "$tmp_f" 2>/dev/null || true
+        return 1
+    fi
     chmod "$mode" "$tmp_f" 2>/dev/null || true
-    mv -f "$tmp_f" "$target" 2>/dev/null || return 1
+    if ! mv -f "$tmp_f" "$target" 2>/dev/null; then
+        rm -f "$tmp_f" 2>/dev/null || true
+        return 1
+    fi
     return 0
 }
 
 sync_sys_and_wlan() {
-    [ -s "$JFFS/sys.conf" ] && cp -af "$JFFS/sys.conf" /tmp/sys.conf 2>/dev/null || true
-    [ -s "$JFFS/wlan0.conf" ] && cp -af "$JFFS/wlan0.conf" /tmp/wlan0.conf 2>/dev/null || true
+    if [ -s "$JFFS/sys.conf" ]; then
+        cp -af "$JFFS/sys.conf" /tmp/sys.conf.tmp.$$ 2>/dev/null && \
+        chmod 600 /tmp/sys.conf.tmp.$$ 2>/dev/null && \
+        mv -f /tmp/sys.conf.tmp.$$ /tmp/sys.conf 2>/dev/null || rm -f /tmp/sys.conf.tmp.$$
+    fi
+    if [ -s "$JFFS/wlan0.conf" ]; then
+        cp -af "$JFFS/wlan0.conf" /tmp/wlan0.conf.tmp.$$ 2>/dev/null && \
+        chmod 600 /tmp/wlan0.conf.tmp.$$ 2>/dev/null && \
+        mv -f /tmp/wlan0.conf.tmp.$$ /tmp/wlan0.conf 2>/dev/null || rm -f /tmp/wlan0.conf.tmp.$$
+    fi
     killall -HUP webs 2>/dev/null || true
 }
 
@@ -229,7 +253,8 @@ trigger_save() {
 read_proc_wlan() {
     p="/proc/sys/dev/mtlk/wlan0/$1"
     [ -r "$p" ] || return 1
-    val=$(cat "$p" 2>/dev/null | tr -d '\r\n' | sed 's/^[ \t]*//;s/[ \t]*$//')
+    val=$(tr -d '\r\n' < "$p" 2>/dev/null)
+    val=$(wap_trim_ws "$val")
     [ -n "$val" ] || return 1
     printf '%s' "$val"
     return 0
@@ -300,7 +325,8 @@ emit_state_json() {
 
     acl_mode=$(read_proc_wlan AclMode || get_conf wlan0.conf AclMode 0)
     if [ -r /proc/sys/dev/mtlk/wlan0/ACL ]; then
-        acl_raw=$(tr '\r\n' '  ' < /proc/sys/dev/mtlk/wlan0/ACL 2>/dev/null | sed 's/^[ \t]*//;s/[ \t]*$//')
+        acl_raw=$(tr '\r\n' '  ' < /proc/sys/dev/mtlk/wlan0/ACL 2>/dev/null)
+        acl_raw=$(wap_trim_ws "$acl_raw")
     else
         acl_raw=$(get_conf wlan0.conf ACL "")
     fi
@@ -607,16 +633,24 @@ write_router_conf() {
     } | atomic_write "$JFFS/router.conf" 600
 }
 
-lock_cfg() {
-    LOCKED=0
-    if [ -x /bin/config_lock.sh ] && /bin/config_lock.sh $$ >/dev/null 2>&1; then
-        LOCKED=1
-    fi
-}
-
+LOCKED=0
 unlock_cfg() {
     if [ "$LOCKED" = "1" ] && [ -x /bin/config_unlock.sh ]; then
         /bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+        LOCKED=0
+    fi
+}
+trap 'unlock_cfg' 0
+trap 'exit 130' 1 2 15
+
+lock_cfg() {
+    LOCKED=0
+    if [ -x /bin/config_lock.sh ]; then
+        if /bin/config_lock.sh $$ >/dev/null 2>&1; then
+            LOCKED=1
+        else
+            json_error "Configuration is busy; please retry"
+        fi
     fi
 }
 
@@ -773,8 +807,8 @@ case "$P_ACTION" in
                 iwpriv wlan0 s_BridgeMode "$iw_bm" >/dev/null 2>&1 || true
                 [ -x /root/mtlk/web/init_security.sh ] && /root/mtlk/web/init_security.sh reactivate >/dev/null 2>&1 || true
                 /bin/router_apply.sh router >/dev/null 2>&1 || true
+                [ -x /bin/config_save.sh ] && /bin/config_save.sh >/dev/null 2>&1 || true
             ) </dev/null >/dev/null 2>&1 &
-            trigger_save
         fi
         json_header
         printf '{"status":"success","reboot":%s,"ip":"%s"}\n' "$need_reboot" "$(printf '%s' "$P_IP" | json_esc)"
@@ -880,7 +914,7 @@ case "$P_ACTION" in
         IFS='
 '
         for line in $P_PORTFWD; do
-            line=$(printf '%s' "$line" | sed 's/^[ \t]*//;s/[ \t]*$//')
+            line=$(wap_trim_ws "$line")
             [ -z "$line" ] && continue
             IFS='|' read -r f_name f_proto f_s f_e f_ip f_int f_en <<EOF
 $line
@@ -950,7 +984,7 @@ EOF
         IFS='
 '
         for line in $P_STATIC_LEASES; do
-            line=$(printf '%s' "$line" | sed 's/^[ \t]*//;s/[ \t]*$//')
+            line=$(wap_trim_ws "$line")
             [ -z "$line" ] && continue
             IFS='|' read -r s_mac s_ip s_host <<EOF
 $line
@@ -1068,7 +1102,7 @@ EOF
         IFS='
 '
         for line in $P_ROUTES; do
-            line=$(printf '%s' "$line" | sed 's/^[ \t]*//;s/[ \t]*$//')
+            line=$(wap_trim_ws "$line")
             [ -z "$line" ] && continue
             IFS='|' read -r r_dest r_mask r_gw r_if r_met <<EOF
 $line
@@ -1106,7 +1140,7 @@ EOF
         IFS='
 '
         for line in $P_VLANS; do
-            line=$(printf '%s' "$line" | sed 's/^[ \t]*//;s/[ \t]*$//')
+            line=$(wap_trim_ws "$line")
             [ -z "$line" ] && continue
             IFS='|' read -r v_id v_if v_mode v_ip v_mask <<EOF
 $line
@@ -1265,7 +1299,7 @@ EOF
         IFS='
 '
         for line in $P_SSH_KEYS; do
-            line=$(printf '%s' "$line" | sed 's/^[ \t]*//;s/[ \t]*$//')
+            line=$(wap_trim_ws "$line")
             [ -z "$line" ] && continue
             case "$line" in
                 \#*) printf '%s\n' "$line" >> "$tmp_ak" ;;
@@ -1293,7 +1327,7 @@ EOF
 
     rc_local)
         [ ${#P_RC_LOCAL} -le 4096 ] || json_error "Startup script exceeds 4096 bytes"
-        trimmed=$(printf '%s' "$P_RC_LOCAL" | sed '/^[ \t]*$/d')
+        trimmed=$(printf '%s' "$P_RC_LOCAL" | tr -d " ${_WAP_TAB}\r\n")
         lock_cfg
         mkdir -p "$JFFS" 2>/dev/null || true
         if [ -z "$trimmed" ]; then

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <unistd.h>
+#include <signal.h>
 #include <sys/stat.h>
 
 #include "uemf.h"
@@ -137,6 +138,8 @@ static void wlCloseInheritedFds(void)
 {
 	int fd;
 
+	signal(SIGCHLD, SIG_DFL);
+	signal(SIGPIPE, SIG_DFL);
 	for (fd = 3; fd < 256; fd++) {
 		close(fd);
 	}
@@ -600,6 +603,15 @@ static void wlApplySecurityCommon(webs_t wp, int redirectAfter)
 	if (secMode != NULL && strcmp(secMode, "2") == 0) {
 		MT_Set_Param(T("WepAuto"), T("0"), 1);
 		paramNames[paramCount++] = T("WepAuto");
+		MT_Set_Param(T("WepEncryption"), T("1"), 1);
+		paramNames[paramCount++] = T("WepEncryption");
+		MT_Set_Param(T("Authentication"), (wepAuth != NULL && wepAuth[0] != '\0') ? wepAuth : T("0"), 1);
+		paramNames[paramCount++] = T("Authentication");
+	} else {
+		MT_Set_Param(T("WepEncryption"), T("0"), 1);
+		paramNames[paramCount++] = T("WepEncryption");
+		MT_Set_Param(T("Authentication"), T("0"), 1);
+		paramNames[paramCount++] = T("Authentication");
 	}
 	if (wpaPEnc != NULL && wpaPEnc[0] != '\0') {
 		MT_Set_Param(T("NonProc_WPA_Personal_Encapsulation"), wpaPEnc, 1);
@@ -640,11 +652,7 @@ static void wlApplySecurityCommon(webs_t wp, int redirectAfter)
 			paramNames[paramCount++] = T("NonProc_WPA_Personal_Mode");
 		}
 		wlCommitParams(paramCount, paramNames);
-		doSystem("killall hostapd >/dev/null 2>&1");
 		doSystem("cd /root/mtlk/web && /root/mtlk/web/init_security.sh >/dev/null 2>&1");
-		if (secMode != NULL && atoi(secMode) > 1) {
-			doSystem("/root/mtlk/etc/hostapd -d /mnt/jffs2/hostapd0.conf >/dev/null 2>&1 &");
-		}
 		if (redirectAfter) {
 			websRedirect(wp, T("/wireless/security.asp"));
 		}
@@ -655,6 +663,9 @@ static void wlApplySecurityCommon(webs_t wp, int redirectAfter)
 		char pModeBuf[8];
 
 		if (essid == NULL || essid[0] == '\0') {
+			if (redirectAfter) {
+				websError(wp, 400, T("Missing ESSID"));
+			}
 			return;
 		}
 		if (freqBand != NULL && freqBand[0] != '\0') {
@@ -685,6 +696,11 @@ static void wlApplySecurityCommon(webs_t wp, int redirectAfter)
 		wlShellSingleQuote(essid, quotedSsid, sizeof(quotedSsid));
 		doSystem("/root/mtlk/etc/mtpriv wlan0 Wildcard_ESSID %s >/dev/null 2>&1", quotedSsid);
 		doSystem("cd /root/mtlk/web && /root/mtlk/web/init_security.sh reactivate >/dev/null 2>&1");
+		if (redirectAfter) {
+			websRedirect(wp, T("/wireless/security.asp"));
+		}
+	} else if (redirectAfter) {
+		websError(wp, 400, T("Invalid wireless mode"));
 	}
 }
 
@@ -1396,8 +1412,13 @@ static void formUpdateLinkStatus(webs_t wp, char_t *path, char_t *query)
 			char *line = statBuf;
 			while (line != NULL && *line != '\0') {
 				char *nextNl = strchr(line, '\n');
-				char *p1 = strchr(line, '|');
-				char *p2 = (p1 != NULL) ? strchr(p1 + 1, '|') : NULL;
+				char *p1;
+				char *p2;
+				if (nextNl != NULL) {
+					*nextNl = '\0';
+				}
+				p1 = strchr(line, '|');
+				p2 = (p1 != NULL) ? strchr(p1 + 1, '|') : NULL;
 				if (p1 != NULL && p2 != NULL && strstr(line, "RSSI") == NULL && strchr(line, ':') != NULL) {
 					double rateVal;
 					if (sig == 0) {
@@ -1538,7 +1559,7 @@ static int aspGetRadioInfo(int eid, webs_t wp, int argc, char_t **argv)
 		count = wlParseScanList(entries, WL_MAX_SCAN_ENTRIES);
 		for (i = 0; i < count; i++) {
 			if (strcmp(entries[i].essid, curEssid) == 0 &&
-			    (curBssid[0] == '\0' || strcmp(entries[i].bssid, curBssid) == 0)) {
+			    (curBssid[0] == '\0' || strcmp(curBssid, "Auto") == 0 || strcmp(entries[i].bssid, curBssid) == 0)) {
 				snprintf(bandOut, sizeof(bandOut), "%s GHz,20 MHz", entries[i].band);
 				break;
 			}
