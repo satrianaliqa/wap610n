@@ -21,8 +21,9 @@ Checklist pengembangan dan stabilisasi firmware yang tersinkronisasi dengan bran
 | **Phase 2** | Runtime Modernization & Baseline Efficiency | 4 | 6 | Core Done (`P2-05`/`P2-06` Backlog) |
 | **Phase 3** | Modern SPA WebUI & C89 Blob Replacement | 2 | 2 | Done on `testing` (`index.html` + `wireless.c`/`wps.c`) |
 | **Phase 4** | Forensik Tombol Reset & WebUI Flashing (`RF-01..07`) | 7 | 7 | Done in Code (Pending HW Verification) |
-| **Phase 5** | Deep Full-Stack Firmware Stabilization (`ST-01..24`) | 24 | 24 | Done in Code (CI Verified) |
-| **Total** | | **55** | **59** | |
+| **Phase 5** | Deep Full-Stack Firmware Stabilization (`ST-01..26`) | 26 | 26 | Done & Live-HW Verified |
+| **Phase 6** | Live-HW Swarm Bug Hunt (`de432a22`, `a813ee50`, `d619dca9`) | 3 | 3 | Done (47 files, Verifier PASS) |
+| **Total** | | **60** | **64** | |
 
 ---
 
@@ -63,6 +64,15 @@ Audit menyeluruh terhadap seluruh subsistem kode sumber untuk menuntaskan bug st
 - [x] **ST-24** (`DEV-A1`) Bersihkan seluruh write blocking `> /dev/console` dan kebocoran plaintext PSK pada skrip runtime aktif (`init_security.sh`, `mtlk_linkstat_event.sh`, `umedia_kill_process.sh`, `dhcp.tcl`, `dhcp_timer.sh`, `del_wps_temp.sh`, `mtlk_wps_cmd.tcl`, `update_security.tcl`).
 - [x] **ST-25** *(Live HW Fix)* `rootfs-star/lib/wap610n_conf.sh`: hilangkan subshell `$(wap_trim_ws ...)` di dalam loop `while read` (mengubah lookup 1 key di 200 MHz ARMv4 dari **9.94s → 0.24s**, ~41x lebih cepat, menuntaskan stall CGI `router_ctl.cgi?action=state`).
 - [x] **ST-26** *(Live HW Fix)* `rootfs-star/bin/config_umount.sh` & `router_ctl.cgi`: naikkan retry `mount -o remount,ro` dari 1x → 5x (jeda 1s + `sync`) dan ganti baca POST `dd bs=1` → `head -c` (terverifikasi pada BusyBox 1.8.1 live).
+
+---
+
+## Phase 6 — Live-HW Swarm Bug Hunt (47 File, Terverifikasi Independen)
+
+- [x] **SW-01** *(Apps/Kernel/QA — `de432a22`, 11 file)*: hapus lubang SPI `UDP:68` di `NF_IP_FORWARD` + guard overflow/loop `mini_nat.c`, ganti `init_timer()+add_timer()` → `del_timer()+mod_timer()` di `gpioDevice.c`, `SIGTERM`/`SIGINT` cleanup di `force_ethpc_renew_ip` & `hnap_wps_status_monitor`, `EINTR`-safe `flock()` di `set_env_param`/`get_env_param` + hapus ELF ter-track, perbaiki `star_gsw.c` NAPI `test_bit(0, &is_qf)` + `netif_poll_disable()` sebelum `free_irq()`, serta tambah QA gate di `docker/verify-firmware.sh` (`vm.panic_on_oom`, `BclSockServer`, `sed [ \t]`, broken symlinks, `tclsh`).
+- [x] **SW-02** *(Runtime/CGI/CLI — `a813ee50`, 26 file)*: gate P0 RCE `BclSockServer` (`BCL_Enabled=1`, default `0`), hapus `vm.panic_on_oom` dari `sysctl.conf`, enforce `chmod 600` `hostapd0.conf`, guard broken symlink `/tmp/config.conf`, perbaiki `/bin/curl -u` fast-path + `uuencode` + `-m`, `/bin/sysmon` (`tail -n +4`), `/bin/nettest` overflow 32-bit, `/bin/help` (`STR9100 FA526`), `mtlk_init_country.sh` lock PID, `wps_config_flash.sh` lock/atomic, serta hilangkan ~140 fork di `router_ctl.cgi` + fast-path `url_decode()` + lock `backup_cfg.cgi`/`remote_access.cgi`.
+- [x] **SW-03** *(WebServer/WebUI — `d619dca9`, 10 file)*: `umask(0077)` + `chmod 0600 /tmp/web_env.tmp`, `socketSelect` 25 ms saat CGI aktif, hormati CGI `Status:` header, `FD_CLOEXEC` di seluruh socket GoAhead (`webs.c`, `cgi.c`, `default.c`, `device_discover.c`), Same-Origin CSRF `/goform/*`, fix stack buffer overflow `webs.c`/`upldform.c`, monotonic `AuthTimeout` di `security.c`, validasi input `wireless.c`, serta fix 10+ bug SPA `index.html` (WPS AP/STA, site survey signal, cross-band channel, WMM, dirty poll guard, upload size cap).
+- [ ] **P0-12** *(Verdict Live-HW)*: Terbukti pasti `ap_upper.bin`/`mtlk.ko` membutuhkan biner userspace `hostapd` (`driver=mtlk`) untuk AP WPA2-PSK — perlu mengembalikan/membangun `hostapd` ke `vendor/mtlk/etc/`.
 
 ---
 
