@@ -954,7 +954,7 @@ static int websGetInput(webs_t wp, char_t **ptext, int *pnbytes)
 
 static int websParseFirst(webs_t wp, char_t *text)
 {
-	char_t 	*op, *proto, *protoVer, *url, *host, *query, *path, *port, *ext;
+	char_t 	*op, *proto, *protoVer, *url, *host, *query, *path, *port, *ext, *base;
 	char_t	*buf;
 	int		testPort;
 
@@ -1037,9 +1037,13 @@ static int websParseFirst(webs_t wp, char_t *text)
 
 	if (gstrcmp(ext, T(".asp")) == 0) {
 		wp->flags |= WEBS_ASP;
-	}
-	else if (gstrcmp(ext, T(".js")) == 0) { //Jacky.Yang 8-Feb-2009, for support *.js can use asp parsing.
-		wp->flags |= WEBS_ASP;
+	} else if (gstrcmp(ext, T(".js")) == 0 && wp->path != NULL) {
+		/* Only func.js contains ASP tags; keep static .js files cacheable without ASP buffering */
+		base = gstrrchr(wp->path, '/');
+		base = (base != NULL) ? (base + 1) : wp->path;
+		if (gstrcmp(base, T("func.js")) == 0) {
+			wp->flags |= WEBS_ASP;
+		}
 	}
 	bfree(B_L, buf);
 

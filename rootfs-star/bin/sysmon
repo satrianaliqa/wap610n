@@ -24,7 +24,8 @@ show_header() {
 show_system_summary() {
 	# 1. Uptime & Load
 	UP=$(awk '{d=int($1/86400); h=int(($1%86400)/3600); m=int(($1%3600)/60); s=int($1%60); printf "%dd %02dh %02dm %02ds", d, h, m, s}' /proc/uptime 2>/dev/null)
-	LOAD=$(cat /proc/loadavg 2>/dev/null | awk '{print $1, $2, $3}')
+	read -r L1 L2 L3 _ < /proc/loadavg 2>/dev/null
+	LOAD="$L1 $L2 $L3"
 	echo "Uptime     : $UP"
 	echo "Load Avg   : $LOAD (1m, 5m, 15m)"
 
@@ -50,17 +51,20 @@ show_system_summary() {
 	fi
 	PREV_U=$U; PREV_N=$N; PREV_S=$S; PREV_I=$I; PREV_W=$W; PREV_IRQ=$IRQ; PREV_SIRQ=$SIRQ; PREV_TOTAL=$TOTAL
 
-	# 3. RAM Statistics
-	MEM_TOT=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)
-	MEM_FREE=$(awk '/MemFree/ {print $2}' /proc/meminfo 2>/dev/null)
-	MEM_BUF=$(awk '/Buffers/ {print $2}' /proc/meminfo 2>/dev/null)
-	MEM_CACH=$(awk '/^Cached/ {print $2}' /proc/meminfo 2>/dev/null)
-	MEM_SLAB=$(awk '/Slab/ {print $2}' /proc/meminfo 2>/dev/null)
-	MEM_TOT=${MEM_TOT:-0}
-	MEM_FREE=${MEM_FREE:-0}
-	MEM_BUF=${MEM_BUF:-0}
-	MEM_CACH=${MEM_CACH:-0}
-	MEM_SLAB=${MEM_SLAB:-0}
+	# 3. RAM Statistics (single awk pass over /proc/meminfo)
+	set -- $(awk '
+		/^MemTotal:/  {tot=$2}
+		/^MemFree:/   {free=$2}
+		/^Buffers:/   {buf=$2}
+		/^Cached:/    {cach=$2}
+		/^Slab:/      {slab=$2}
+		END {printf "%d %d %d %d %d\n", tot+0, free+0, buf+0, cach+0, slab+0}
+	' /proc/meminfo 2>/dev/null)
+	MEM_TOT=${1:-0}
+	MEM_FREE=${2:-0}
+	MEM_BUF=${3:-0}
+	MEM_CACH=${4:-0}
+	MEM_SLAB=${5:-0}
 	MEM_USED=$((MEM_TOT - MEM_FREE - MEM_BUF - MEM_CACH))
 	
 	if [ "$MEM_TOT" -gt 0 ]; then

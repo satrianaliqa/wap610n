@@ -23,7 +23,7 @@ else
 				bin/busybox bin/simpdiff bin/get_env_param bin/set_env_param \
 				bin/crc bin/vconfig bin/tclsh bin/send_event \
 				sbin/udhcpc usr/sbin/udhcpd usr/sbin/dropbear usr/sbin/dropbearmulti \
-				usr/bin/dropbearkey usr/bin/dropbearconvert usr/bin/dbclient usr/bin/ssh usr/bin/scp \
+				usr/bin/dropbearkey usr/bin/dbclient usr/bin/ssh usr/bin/scp \
 				usr/bin/dumpleases usr/bin/DetectedBrLoop etc/Detected_BrLoop; do
 				case "${compiled_bin}" in
 					${subdir}/*)

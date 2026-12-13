@@ -197,15 +197,10 @@ fi
 # Init finished  dhcp script can write to the flash
 echo 1 > /tmp/init_done
 
-# Apply kernel network buffer & VM performance tuning for 32MB RAM (matching /etc/sysctl.conf)
-echo 262144 > /proc/sys/net/core/rmem_max 2>/dev/null || true
-echo 262144 > /proc/sys/net/core/wmem_max 2>/dev/null || true
-echo 65536 > /proc/sys/net/core/rmem_default 2>/dev/null || true
-echo 65536 > /proc/sys/net/core/wmem_default 2>/dev/null || true
-echo 1000 > /proc/sys/net/core/netdev_max_backlog 2>/dev/null || true
-echo 150 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null || true
-echo 2048 > /proc/sys/vm/min_free_kbytes 2>/dev/null || true
-echo 10 > /proc/sys/vm/dirty_ratio 2>/dev/null || true
+# Re-apply unified kernel network buffer & VM tuning from /etc/sysctl.conf
+if [ -f /etc/sysctl.conf ] && [ -x /sbin/sysctl ]; then
+	/sbin/sysctl -p /etc/sysctl.conf >/dev/null 2>&1 || true
+fi
 
 # Stop power LED blinking and turn on solid green Power LED
 echo 0 > /dev/gpio2 2>/dev/null || true

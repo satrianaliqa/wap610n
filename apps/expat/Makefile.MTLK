@@ -18,7 +18,7 @@ PATH=$(E_CROSS)/bin:/bin:/sbin:/usr/bin:/usr/sbin
 export PATH ARCH CC CFLAGS
 
 CONF:
-	./configure --host=arm-linux
+	CFLAGS="-Os -march=armv4 -msoft-float -fomit-frame-pointer" ./configure --host=arm-linux
 
 COMP:
 	$(MAKE) CC=$(CC) -f Makefile -C expat buildlib

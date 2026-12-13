@@ -76,7 +76,7 @@ int websDefaultHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 						char_t *url, char_t *path, char_t *query)
 {
 	websStatType	sbuf;
-	char_t			*lpath, *tmp, *date, *ext;
+	char_t			*lpath, *tmp, *date, *ext, *base;
 	int				bytes, flags, nchars;
 
 	debug_printf("websDefaultHandler: Into websDefaultHandler function. (We will not display Exit message.)\n");
@@ -160,9 +160,18 @@ int websDefaultHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 
 	/* Re-check final resolved extension so trailing /. cannot bypass ASP execution */
 	ext = gstrrchr(lpath, '.');
-	if (ext != NULL && (gstrcmp(ext, T(".asp")) == 0 || gstrcmp(ext, T(".js")) == 0)) {
-		flags |= WEBS_ASP;
-		wp->flags |= WEBS_ASP;
+	if (ext != NULL) {
+		if (gstrcmp(ext, T(".asp")) == 0) {
+			flags |= WEBS_ASP;
+			wp->flags |= WEBS_ASP;
+		} else if (gstrcmp(ext, T(".js")) == 0) {
+			base = gstrrchr(lpath, '/');
+			base = (base != NULL) ? (base + 1) : lpath;
+			if (gstrcmp(base, T("func.js")) == 0) {
+				flags |= WEBS_ASP;
+				wp->flags |= WEBS_ASP;
+			}
+		}
 	}
 
 /*

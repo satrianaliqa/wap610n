@@ -51,5 +51,4 @@ ttyS0::respawn:-/bin/sh
 null::shutdown:/bin/config_save.sh
 null::shutdown:/bin/sync
 null::shutdown:/bin/umount -a -r
-null::shutdown:/sbin/swapoff -a
 

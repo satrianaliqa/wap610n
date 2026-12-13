@@ -12,21 +12,21 @@ esac
 n=1
 while [ "$n" -lt "$LIMIT" ]
 do
-	CurrentTime=`cat /proc/uptime | awk -F "." '{print $1}'`
-	WPSCurrentStatus=`cat /tmp/wps_current_status 2>/dev/null | awk -F " = " '{printf $2}'`
-	if [ "$WPSCurrentStatus" = "" ]
-	then
-		WPSCurrentStatus=-1
+	IFS=. read -r CurrentTime _ < /proc/uptime 2>/dev/null || CurrentTime=0
+	WPSCurrentStatus="-1"
+	if [ -r /tmp/wps_current_status ] && IFS= read -r _wps_line < /tmp/wps_current_status 2>/dev/null; then
+		case "$_wps_line" in
+			*" = "*) WPSCurrentStatus="${_wps_line#* = }" ;;
+		esac
 	fi
+	[ -z "$WPSCurrentStatus" ] && WPSCurrentStatus="-1"
 
 	echo "$CurrentTime,$WPSCurrentStatus" >> $WPSHistory
 
 	sleep 1
-    	n=$(( $n + 1 ))
+	n=$((n + 1))
 done
 
-echo "wpsCleanTempClock.sh: Delete all wps gui temp file by clock($1 seconds)." > /dev/console
-echo wpsCleanTempClock.sh: delete /var/gui_wps_waiting > /dev/console
 /root/mtlk/web/gui_wps_init.sh stop
 rm -f /var/gui_wps_waiting
 rm -f /var/success_get_ip

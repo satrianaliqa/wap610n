@@ -99,14 +99,28 @@ if [ -x /usr/sbin/dropbear ] && [ -d /tmp ]; then
 			done
 			if [ "$SSHJ_EN" = "1" ] && [ -x /bin/sshj_tunnel.sh ]; then
 				$DIAG_LOG "early boot: scheduling ssh-j.com reverse tunnel" 2>/dev/null || true
-				( sleep 10; /bin/sshj_tunnel.sh start ) </dev/null >/dev/null 2>&1 &
+				(
+					c=0
+					while [ ! -f /tmp/init_done ] && [ "$c" -lt 45 ]; do
+						sleep 1
+						c=$((c + 1))
+					done
+					/bin/sshj_tunnel.sh start
+				) </dev/null >/dev/null 2>&1 &
 			fi
 			if [ -x /bin/timesync.sh ]; then
 				/bin/timesync.sh </dev/null >/dev/null 2>&1 &
 			fi
 			if [ -x /mnt/jffs2/rc.local ]; then
 				$DIAG_LOG "early boot: scheduling /mnt/jffs2/rc.local" 2>/dev/null || true
-				( sleep 5; /mnt/jffs2/rc.local ) </dev/null >/tmp/rc_local.log 2>&1 &
+				(
+					c=0
+					while [ ! -f /tmp/init_done ] && [ "$c" -lt 45 ]; do
+						sleep 1
+						c=$((c + 1))
+					done
+					/mnt/jffs2/rc.local
+				) </dev/null >/tmp/rc_local.log 2>&1 &
 			fi
 		fi
 	) &

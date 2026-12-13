@@ -12,10 +12,10 @@ PATH := $(E_CROSS)/bin:$(PATH)
 .PHONY: CONF COMP CLEAN INSTALL STRIP FORCE
 
 CONF:
-	@if [ ! -f Makefile ] || [ ! -f config.h ] || ! grep -q -- '-march=armv4' Makefile; then \
+	@if [ ! -f Makefile ] || [ ! -f config.h ] || ! grep -q -- '-ffunction-sections' Makefile; then \
 		CC="$(E_CC)" AR="$(E_AR)" STRIP="$(E_STRIP)" \
-		CFLAGS="$(E_CFLAGS) -std=gnu99 -Os -march=armv4 -msoft-float" \
-		LDFLAGS="$(E_LDFLAGS)" \
+		CFLAGS="$(E_CFLAGS) -std=gnu99 -Os -march=armv4 -msoft-float -ffunction-sections -fdata-sections" \
+		LDFLAGS="$(E_LDFLAGS) -Wl,--gc-sections" \
 		ac_cv_func_getrandom=no ac_cv_header_sys_random_h=no \
 		./configure --host=arm-linux --prefix=/usr --disable-zlib \
 		--disable-utmp --disable-wtmp --disable-lastlog --disable-syslog \
@@ -23,7 +23,7 @@ CONF:
 	fi
 
 COMP: CONF
-	$(MAKE) MULTI=1 PROGRAMS="dropbear dbclient dropbearkey dropbearconvert scp"
+	$(MAKE) MULTI=1 PROGRAMS="dropbear dbclient dropbearkey scp"
 
 CLEAN:
 	@if [ -f Makefile ]; then $(MAKE) distclean || $(MAKE) clean; fi
@@ -32,7 +32,6 @@ INSTALL: FORCE
 	install -m 755 -D dropbearmulti $(E_DEST)/usr/sbin/dropbearmulti
 	ln -sf dropbearmulti $(E_DEST)/usr/sbin/dropbear
 	ln -sf ../sbin/dropbearmulti $(E_DEST)/usr/bin/dropbearkey
-	ln -sf ../sbin/dropbearmulti $(E_DEST)/usr/bin/dropbearconvert
 	ln -sf ../sbin/dropbearmulti $(E_DEST)/usr/bin/dbclient
 	ln -sf ../sbin/dropbearmulti $(E_DEST)/usr/bin/ssh
 	ln -sf ../sbin/dropbearmulti $(E_DEST)/usr/bin/scp

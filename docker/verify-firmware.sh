@@ -185,6 +185,33 @@ sudo $CONTAINER_CMD run --rm --privileged \
             exit 1
         fi
 
+        # Verify OpenSSL ABI compatibility with vendor/mtlk blobs (wsccmd, wpa_supplicant, wpa_passphrase)
+        if command -v readelf >/dev/null 2>&1; then
+            SSL_EXPORTS=\$(readelf -Ws --dyn-syms /tmp/mnt_chk/lib/libcrypto.so.0.9.8 /tmp/mnt_chk/lib/libssl.so.0.9.8 2>/dev/null | awk '\$7 != \"UND\" && \$8 != \"\" {print \$8}' | sed 's/@.*//' | sort -u)
+            LIBC_EXPORTS=\$(readelf -Ws --dyn-syms /tmp/mnt_chk/lib/libc.so.0 /tmp/mnt_chk/lib/libpthread.so.0 /tmp/mnt_chk/lib/libm.so.0 /tmp/mnt_chk/lib/libgcc_s.so.1 /tmp/mnt_chk/lib/libdl.so.0 2>/dev/null | awk '\$7 != \"UND\" && \$8 != \"\" {print \$8}' | sed 's/@.*//' | sort -u)
+            ALL_EXPORTS=\"\$SSL_EXPORTS
+\$LIBC_EXPORTS\"
+            SSL_ABI_OK=1
+            for bin in /tmp/mnt_chk/root/mtlk/etc/wsccmd /tmp/mnt_chk/root/mtlk/etc/wpa_supplicant /tmp/mnt_chk/root/mtlk/etc/wpa_passphrase; do
+                [ -f \"\$bin\" ] || continue
+                for sym in \$(readelf -Ws --dyn-syms \"\$bin\" 2>/dev/null | awk '\$7 == \"UND\" && \$8 != \"\" {print \$8}' | sed 's/@.*//' | sort -u); do
+                    case \"\$sym\" in
+                        _Jv_RegisterClasses|__register_frame_info|__deregister_frame_info) continue ;;
+                    esac
+                    if ! printf '%s\n' \"\$ALL_EXPORTS\" | grep -qxF \"\$sym\"; then
+                        echo \"   ❌ Missing symbol \$sym required by \${bin#/tmp/mnt_chk}\"
+                        SSL_ABI_OK=0
+                    fi
+                done
+            done
+            if [ \$SSL_ABI_OK -eq 1 ]; then
+                echo '   - OpenSSL ABI vs Vendor Blobs   : ✅ KOMPATIBEL (All symbols resolved)'
+            else
+                echo '   - OpenSSL ABI vs Vendor Blobs   : ❌ BROKEN SYMBOL IMPORT!'
+                exit 1
+            fi
+        fi
+
         # Check busybox init
         if [ -x /tmp/mnt_chk/bin/busybox ] && [ -L /tmp/mnt_chk/sbin/init ]; then
             echo '   - BusyBox Binary & /sbin/init   : ✅ ADA & TERHUBUNG'
@@ -218,7 +245,8 @@ sudo $CONTAINER_CMD run --rm --privileged \
 
         # Packaging regression: WAP610N customizations must survive wlan.tar.gz / VB overwrite
         PKG_OK=1
-        grep -qF '/proc/sys/vm/min_free_kbytes' /tmp/mnt_chk/root/mtlk/etc/mtlk_init.sh || PKG_OK=0
+        grep -qF '/etc/sysctl.conf' /tmp/mnt_chk/root/mtlk/etc/mtlk_init.sh || PKG_OK=0
+        grep -qF 'vm.min_free_kbytes' /tmp/mnt_chk/etc/sysctl.conf || PKG_OK=0
         grep -qF 'echo 1 > /dev/led0' /tmp/mnt_chk/root/mtlk/etc/mtlk_init.sh || PKG_OK=0
         grep -qF 'Access Point Information' /tmp/mnt_chk/root/mtlk/web/status/device_status.asp || PKG_OK=0
         grep -qF 'objectDisplay(\"freqBand\", value)' /tmp/mnt_chk/root/mtlk/web/station/wireless_basic.asp || PKG_OK=0

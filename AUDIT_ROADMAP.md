@@ -13,10 +13,10 @@ Comprehensive tracking checklist synchronized with `testing` (`origin/testing`),
 | Phase | Scope | Done | Total | Status |
 |---|---|---:|---:|---|
 | **Phase 0** | Critical Bugfixes, Regressions & Security Hardening | 11 | 12 | Done in Code (Pending HW Gate P0-12) |
-| **Phase 1** | RAM/Flash Quick Wins & Build Hygiene | 6 | 8 | In Progress |
-| **Phase 2** | Runtime Modernization & Deep Optimization | 1 | 6 | In Progress (P2-02 Done, P2-05 Partial) |
+| **Phase 1** | RAM/Flash Quick Wins & Build Hygiene | 6 | 8 | In Progress (P1-07 Deferred) |
+| **Phase 2** | Runtime Modernization & Deep Optimization | 3 | 6 | In Progress (P2-02/03/04 Done, P2-05 Partial) |
 | **Phase 3** | Long-Term Post-GoAhead Architecture | 2 | 2 | Done on `testing` (`index.html` SPA + `wireless.c`/`wps.c` C89) |
-| **Total** | | **20** | **28** | |
+| **Total** | | **22** | **28** | |
 
 ---
 
@@ -45,7 +45,7 @@ Comprehensive tracking checklist synchronized with `testing` (`origin/testing`),
 - [x] **P1-04** Remove verified dead files from `rootfs-star/` & webroot (`lsof`, `libz.so*`, `libproc`+`vmstat`, `libnsl`, `librt`, `mtlkutils.js`, `mtlkcommon.js`, `mtlk_wps_cmd_umedia.tcl`, leaked `LICENSE`/`README.md`; **keeping `bin/tc` and `8021q.ko` + `vconfig`** for QoS/VLAN).
 - [x] **P1-05** Pin safe 4 MB LZMA dictionary (`--lzma1=dict=4MiB` / `-5` fallback) in `devscripts/net-ver-mkrootfs.sh`.
 - [x] **P1-06** Remove dead `MTLK_APPS` (`e2fsprogs-1.40.4`, `detected_BrLoop`, `mtlk_vb_upnpd`), untrack prebuilt/cross-arch binaries (`mkcsum`, `libexpat.so`, `webs`, busybox host tools), fix `mkbootp.sh` double `zImage` rebuild, fix `make_nv.sh clean` symlink & `ENVIRON` in `net-ver-mkrootfs.sh`.
-- [ ] **P1-07** Upgrade Dropbear `2022.83` → `2024.86`+ / `2025.87` (CVE-2023-48795 Terrapin + `-Wl,--gc-sections` + syslog).
+- [-] **P1-07** Upgrade Dropbear `2022.83` → `2024.86`+ / `2025.87` *(Ditunda sesuai arahan user: fokus stabilitas & RAM dulu; sudah diterapkan `-ffunction-sections -fdata-sections -Wl,--gc-sections` & hapus `dropbearconvert` pada `2022.83`)*.
 - [x] **P1-08** Fix `get_env_param.c` & `set_env_param.c` CRC32 ordering, `hnap_wps_status_monitor.c` `retry` reset & atomic write, `u-boot-1.1.4/mkuboot.sh` `umedia` target, and `AGENTS.md`/`boards/.../README.md` `STR9100 (FA526)` docs.
 
 ---
@@ -54,9 +54,9 @@ Comprehensive tracking checklist synchronized with `testing` (`origin/testing`),
 
 - [ ] **P2-01** Eliminate redundant `rootfs-star -> rootfs` copies, unify `.github/workflows/compile.yml` with `docker/compile.sh`, and support `SOURCE_DATE_EPOCH`.
 - [x] **P2-02** Extended `timesync.sh` retry schedule + `--once` lockdir and `dhcp.tcl` `bound`/`renew` trigger.
-- [ ] **P2-03** Trim unused BusyBox 1.8.1 applets (~100–180 KB RAM) and enable `CONFIG_FEATURE_PREFER_APPLETS` + `CONFIG_MONOTONIC_SYSCALL` + `CONFIG_NSLOOKUP`.
-- [ ] **P2-04** Rebuild OpenSSL 0.9.8a with `-Os` & disabled unused algorithms; tune ABI-safe `kernel/.config` (`CONFIG_CC_OPTIMIZE_FOR_SIZE=y`).
-- [ ] **P2-05** Stop ASP-parsing static `.js` files *(done on `testing`)*, add CSRF protection on `/goform/*` *(pending)*.
+- [x] **P2-03** Trim unused BusyBox 1.8.1 applets, remove dead `swapoff` in `inittab`, and enable `CONFIG_FEATURE_PREFER_APPLETS` + `CONFIG_MONOTONIC_SYSCALL` + `CONFIG_NSLOOKUP`.
+- [x] **P2-04** Rebuild OpenSSL 0.9.8a (`-Os -march=armv4 -msoft-float`, verified `no-*` algos), Expat (`-Os`), and ABI-safe `kernel/.config` (`CONFIG_CC_OPTIMIZE_FOR_SIZE=y`, `noop` scheduler, prune unused net/fs bloat) + 32 MB `sysctl.conf` & runtime fork/poll relief (`mtlk_init_start.sh`, `wpsCleanTempClock.sh`, `mtlk_stp.sh`, `sysmon`).
+- [ ] **P2-05** Stop ASP-parsing static `.js` files (restrict `.js` ASP parsing to `func.js` in `webs.c`/`default.c`), add CSRF protection on `/goform/*` *(pending)*.
 - [ ] **P2-06** Reconcile uClibc `0.9.28` vs `0.9.29` skew and prune dead repo bloat (`toolchain/`, `stdc++.h.gch`, dead OEM app trees).
 
 ---
