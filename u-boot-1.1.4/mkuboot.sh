@@ -53,7 +53,7 @@ make_all_equuleus()
 if [ "$1" = "orion" ] ; then
   echo "make orion"
 
-  if [ "$2" = "dorado" ] || [ "$2" = "dorado2" ] || [ "$2" = "virgo" ] || [ "$2" = "leo" ] || [ "$2" = "libra" ] || [ "$2" = "vela" ] || [ "$2" = "gpb239m" ] || [ "$2" = "gpb239s" ] || [ "$2" = "all" ] ; then
+  if [ "$2" = "dorado" ] || [ "$2" = "dorado2" ] || [ "$2" = "virgo" ] || [ "$2" = "leo" ] || [ "$2" = "libra" ] || [ "$2" = "vela" ] || [ "$2" = "umedia" ] || [ "$2" = "gpb239m" ] || [ "$2" = "gpb239s" ] || [ "$2" = "all" ] ; then
     if [ "$2" = "all" ] ; then
       echo "make_all_orion"
       make_all_orion

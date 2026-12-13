@@ -45,11 +45,54 @@
 /******************************** Local Data **********************************/
 
 static char_t	websPassword[WEBS_MAX_PASS];	/* Access password (decoded) */
-#ifdef _DEBUG
-static int		debugSecurity = 1;
-#else
-static int		debugSecurity = 0;
-#endif
+
+static int readSysConfAdminPass(char_t *out, size_t outSize)
+{
+	static const char * const paths[2] = { "/tmp/sys.conf", "/mnt/jffs2/sys.conf" };
+	int i;
+
+	if (out == NULL || outSize == 0) {
+		return 0;
+	}
+	out[0] = '\0';
+	for (i = 0; i < 2; i++) {
+		FILE *fp = fopen(paths[i], "r");
+		char line[256];
+		if (fp == NULL) {
+			continue;
+		}
+		while (fgets(line, sizeof(line), fp) != NULL) {
+			char *p = line;
+			while (*p == ' ' || *p == '\t') {
+				p++;
+			}
+			if (*p == '^') {
+				p++;
+			}
+			if (strncmp(p, "AdminPassword", 13) == 0 &&
+			    (p[13] == '=' || p[13] == ' ' || p[13] == '\t')) {
+				char *eq = strchr(p + 13, '=');
+				if (eq != NULL) {
+					char *val = eq + 1;
+					size_t len;
+					while (*val == ' ' || *val == '\t') {
+						val++;
+					}
+					snprintf(out, outSize, "%s", val);
+					len = strlen(out);
+					while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r' ||
+					                   out[len - 1] == ' ' || out[len - 1] == '\t')) {
+						out[--len] = '\0';
+					}
+					fclose(fp);
+					return (out[0] != '\0') ? 1 : 0;
+				}
+			}
+		}
+		fclose(fp);
+	}
+	return 0;
+}
 
 
 
@@ -305,9 +348,12 @@ int websSecurityHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 	MT_Get_Param(MTSECURITY_ADMINPASS_OPEN, MTPasswordOpen, sizeof(MTPasswordOpen) - 1);
 	MTPasswordOpen[sizeof(MTPasswordOpen) - 1] = '\0';
 
-	/* Only bypass auth when no password is configured */
-	if (gstrlen(MTuserPass) == 0)
-		return 0;
+	/* Fail closed if AdminPassword cannot be loaded from MT_Get_Param or sys.conf */
+	if (gstrlen(MTuserPass) == 0 && !readSysConfAdminPass(MTuserPass, sizeof(MTuserPass))) {
+		websStats.access++;
+		websError(wp, 401, T("Access Denied\nAuthentication unavailable"));
+		return 1;
+	}
 
 	AuthTimeout = atoi(MTAuthTimeout);
 	
@@ -368,11 +414,7 @@ int websSecurityHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 	am = AM_BASIC;
 
 	nRet = 0;
-	if ((flags & WEBS_LOCAL_REQUEST) && (debugSecurity == 0)) {
-/*
- *		Local access is always allowed (defeat when debugging)
- */
-	} else if (am == AM_NONE) {
+	if (am == AM_NONE) {
 /*
  *		URL is supposed to be hidden!  Make like it wasn't found.
  */

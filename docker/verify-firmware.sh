@@ -91,13 +91,13 @@ else
     exit 1
 fi
 
-# 2. Check 32-Byte Header (Device ID 0x0012)
+# 2. Check 32-Byte Header (Device ID 0x0012 little-endian)
 DEVICE_ID_HEX=$(hexdump -s 12 -n 4 -e '1/4 "%08x"' "$BIN_PATH" 2>/dev/null || od -j 12 -N 4 -t x4 -An "$BIN_PATH" | tr -d ' ')
 echo -n "2. Pengecekan Device ID Header: "
-if [ "$DEVICE_ID_HEX" = "00000012" ] || [ "$DEVICE_ID_HEX" = "12000000" ] || [ "$DEVICE_ID_HEX" = "0012" ]; then
+if [ "$DEVICE_ID_HEX" = "00000012" ]; then
     echo "✅ VALID (0x0012 - WAP610N Official)"
 else
-    echo "❌ INVALID Device ID Hex: $DEVICE_ID_HEX (Expected 0x0012)"
+    echo "❌ INVALID Device ID Hex: $DEVICE_ID_HEX (Expected 00000012)"
     exit 1
 fi
 
@@ -147,6 +147,7 @@ sudo $CONTAINER_CMD run --rm --privileged \
     -v "$(dirname "$RAMDISK_LZMA"):/output:z" \
     wap610n-builder /bin/bash -c "
         set -e
+        trap 'umount /tmp/mnt_chk 2>/dev/null || true; rm -rf /tmp/chk_rd /tmp/mnt_chk' EXIT
         mkdir -p /tmp/chk_rd /tmp/mnt_chk
         lzma -d -c /output/ramdisk_2.6.16.img.lzma > /tmp/chk_rd/rd.img
         mount -o loop /tmp/chk_rd/rd.img /tmp/mnt_chk
@@ -231,9 +232,9 @@ sudo $CONTAINER_CMD run --rm --privileged \
 
         # Shell syntax check of scripts as actually packaged in the ramdisk
         RD_SH_OK=1
-        for s in /tmp/mnt_chk/bin/*.sh /tmp/mnt_chk/etc/*.sh /tmp/mnt_chk/root/mtlk/etc/*.sh /tmp/mnt_chk/root/mtlk/web/*.sh; do
+        for s in /tmp/mnt_chk/bin/* /tmp/mnt_chk/etc/*.sh /tmp/mnt_chk/etc/udhcpc/* /tmp/mnt_chk/root/mtlk/etc/*.sh /tmp/mnt_chk/root/mtlk/web/*.sh /tmp/mnt_chk/root/mtlk/web/cgi-bin/*.cgi; do
             [ -f \"\$s\" ] || continue
-            case \"\$(head -n 1 \"\$s\" 2>/dev/null)\" in
+            case \"\$(head -c 64 \"\$s\" 2>/dev/null | tr -d '\\0' | head -n 1)\" in
                 *bin/sh*)
                     if ! sh -n \"\$s\" 2>/dev/null; then
                         echo \"   ❌ Syntax error: \${s#/tmp/mnt_chk}\"
@@ -274,9 +275,9 @@ fi
 # 5. Check Critical Shell Scripts Syntax
 echo -n "5. Pengecekan Sintaks Seluruh Skrip Shell Kritis: "
 SCRIPTS_OK=1
-for s in "$ROOT_DIR"/rootfs-star/bin/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/*.sh; do
+for s in "$ROOT_DIR"/rootfs-star/bin/* "$ROOT_DIR"/rootfs-star/root/mtlk/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/udhcpc/* "$ROOT_DIR"/rootfs-star/root/mtlk/web/cgi-bin/*.cgi; do
     if [ -f "$s" ]; then
-        FIRST_LINE=$(head -n 1 "$s" 2>/dev/null)
+        FIRST_LINE=$(head -c 64 "$s" 2>/dev/null | tr -d '\0' | head -n 1)
         case "$FIRST_LINE" in
             *bin/sh*)
                 if ! sh -n "$s" 2>/dev/null; then

@@ -105,8 +105,12 @@ case "$TARGET" in
 esac
 if [ "$TMP_CHECK" -eq 1 ]; then
     AVAIL_TMP=$(df -k /tmp 2>/dev/null | awk 'NR==2 {print $4}')
-    AVAIL_TMP=${AVAIL_TMP:-0}
-    if [ "$AVAIL_TMP" -gt 0 ] && [ $((AVAIL_TMP - PART_SIZE_KB)) -lt 2048 ]; then
+    case "$AVAIL_TMP" in
+        ''|*[!0-9]*)
+            AVAIL_TMP=""
+            ;;
+    esac
+    if [ -n "$AVAIL_TMP" ] && [ "$AVAIL_TMP" -lt $((PART_SIZE_KB + 2048)) ]; then
         echo "Error: Insufficient free space in /tmp to write $PART (${PART_SIZE_KB} KB)." >&2
         echo "Available /tmp space: ${AVAIL_TMP} KB (keeping 2048 KB safety margin to avoid kernel OOM panic)." >&2
         echo "Recommendation: Stream directly over SSH or use WebUI dumper:" >&2

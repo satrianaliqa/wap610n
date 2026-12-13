@@ -134,9 +134,6 @@ static int websVerifyUploadAuth(webs_t wp)
 	if (wp == NULL) {
 		return 0;
 	}
-	if (wp->flags & WEBS_LOCAL_REQUEST) {
-		return 1;
-	}
 	if (wp->flags & WEBS_AUTH_BASIC) {
 		if (wp->password == NULL || wp->password[0] == '\0') {
 			return 0;
@@ -2366,26 +2363,34 @@ void websDone(webs_t wp, int code)
  *	If using Keep Alive (HTTP/1.1) we keep the socket open for a period
  *	while waiting for another request on the socket. 
  */
-	if (wp->flags & WEBS_KEEP_ALIVE) {
-		if (socketFlush(wp->sid) == 0) {
-			wp->state = WEBS_BEGIN;
-			wp->flags |= WEBS_REQUEST_DONE;
-			if (wp->header.buf) {
-				ringqFlush(&wp->header);
-			}
-			socketCreateHandler(wp->sid, SOCKET_READABLE, websSocketEvent, 
-				(int) wp);
-			websTimeoutCancel(wp);
-			wp->timeout = emfSchedCallback(WEBS_TIMEOUT, websTimeout,
-				(void *) wp);
-			return;
+	if ((wp->flags & WEBS_KEEP_ALIVE) && socketFlush(wp->sid) == 0) {
+		bfreeSafe(B_L, wp->url);          wp->url = NULL;
+		bfreeSafe(B_L, wp->query);        wp->query = NULL;
+		bfreeSafe(B_L, wp->host);         wp->host = NULL;
+		bfreeSafe(B_L, wp->path);         wp->path = NULL;
+		bfreeSafe(B_L, wp->protocol);     wp->protocol = NULL;
+		bfreeSafe(B_L, wp->protoVersion); wp->protoVersion = NULL;
+		bfreeSafe(B_L, wp->userName);     wp->userName = NULL;
+		bfreeSafe(B_L, wp->password);     wp->password = NULL;
+		wp->flags &= ~(WEBS_POST_REQUEST | WEBS_HEAD_REQUEST | WEBS_CGI_REQUEST |
+		               WEBS_HEADER_DONE | WEBS_AUTH_BASIC | WEBS_AUTH_DIGEST |
+		               WEBS_ASP | WEBS_LOCAL_REQUEST);
+		wp->state = WEBS_BEGIN;
+		wp->flags |= WEBS_REQUEST_DONE;
+		if (wp->header.buf) {
+			ringqFlush(&wp->header);
 		}
-	} else {
+		socketCreateHandler(wp->sid, SOCKET_READABLE, websSocketEvent,
+			(int) wp);
 		websTimeoutCancel(wp);
-		/* Keep socket non-blocking during flush to prevent hangs on client disconnect */
-		socketFlush(wp->sid);
-		socketCloseConnection(wp->sid);
+		wp->timeout = emfSchedCallback(WEBS_TIMEOUT, websTimeout,
+			(void *) wp);
+		return;
 	}
+	websTimeoutCancel(wp);
+	/* Keep socket non-blocking during flush to prevent hangs on client disconnect */
+	socketFlush(wp->sid);
+	socketCloseConnection(wp->sid);
 	websFree(wp);
 }
 

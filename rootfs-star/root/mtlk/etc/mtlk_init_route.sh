@@ -37,8 +37,19 @@ then
 	# Enable routing in the kernel
 	echo "1" > /proc/sys/net/ipv4/ip_forward
 	
-	# Run the routing lines from the sys.conf file (using the awk system command)
-	awk -F "=" '/^route[0-9]+/ {str = $2; sub(/ /, "", str); sub(/\r/, "", str); system(str)}' /tmp/sys.conf
+	# Run the validated routing lines from sys.conf (never execute arbitrary shell commands)
+	awk -F "=" '/^route[0-9]+[ \t]*=/ {idx=index($0,"="); v=substr($0,idx+1); sub(/^[ \t]+/,"",v); sub(/[ \t\r]+$/,"",v); print v}' /tmp/sys.conf 2>/dev/null | while IFS= read -r rcmd; do
+		case "$rcmd" in
+			*[!A-Za-z0-9./\ -]*)
+				$DIAG_LOG "route init: rejected unsafe route entry" 2>/dev/null || true
+				;;
+			"route add "*|"route del "*)
+				set -f
+				/sbin/$rcmd 2>/dev/null || true
+				set +f
+				;;
+		esac
+	done
 
 else
 	echo Configuring wireless bridging

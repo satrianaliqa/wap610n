@@ -219,7 +219,7 @@ static void preserveCustomSysConfKeys(void)
 	};
 	static const char * const defaults[7] = {
 		"1",
-		"1",
+		"0",
 		"1",
 		"0",
 		"0",
@@ -600,6 +600,7 @@ static void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 		return;
 	}
 
+	signal(SIGCHLD, SIG_DFL);
 	for (fd = 3; fd < 256; fd++) {
 		close(fd);
 	}
@@ -808,6 +809,7 @@ static void safeFormWirelessBasic(webs_t wp, char_t *path, char_t *query)
 		return;
 	}
 
+	signal(SIGCHLD, SIG_DFL);
 	for (fd = 3; fd < 256; fd++) {
 		close(fd);
 	}
@@ -1335,7 +1337,7 @@ static int initWebs()
 		WEBS_HANDLER_FIRST);
 	websUrlHandlerDefine(T("/goform"), NULL, 0, websFormHandler, 0);
 	websUrlHandlerDefine(T("/cgi-bin"), NULL, 0, websCgiHandler, 0);
-	websUrlHandlerDefine(T("/virtualtmp"), MT_WebVirtualTmpDir, 0, websVirtualDirHandler, 0); 
+	/* /virtualtmp removed: never expose /tmp (sys.conf, wlan0.conf, etc.) over HTTP */
 
 #ifdef MT_USE_STAT_TASK
 	websUrlHandlerDefine(T("/mt_stat"), NULL, 0, websStatisticsHandler, 0); 
@@ -3296,7 +3298,7 @@ static int websApiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 		readFileTrimmed("/tmp/config_save.err", flashErr, sizeof(flashErr), 1);
 
 		readKvFromSysConf("SSH_Enabled", "1", sshConfEn, sizeof(sshConfEn));
-		readKvFromSysConf("Telnet_Enabled", "1", telConfEn, sizeof(telConfEn));
+		readKvFromSysConf("Telnet_Enabled", "0", telConfEn, sizeof(telConfEn));
 		readKvFromSysConf("UPnP_Enabled", "0", upnpConfEn, sizeof(upnpConfEn));
 		readKvFromSysConf("SSHJ_Enabled", "0", sshjConfEn, sizeof(sshjConfEn));
 		readKvFromSysConf("SSHJ_User", "", sshjUser, sizeof(sshjUser));

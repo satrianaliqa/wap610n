@@ -4,6 +4,8 @@
 WATCHDOG_PID_FILE="/tmp/sshj_tunnel.pid"
 SSH_PID_FILE="/tmp/sshj_ssh.pid"
 LOG_FILE="/tmp/sshj_tunnel.log"
+LOCK_DIR="/tmp/sshj_tunnel.lock"
+KNOWN_HOSTS_PERSIST="/mnt/jffs2/dropbear/known_hosts"
 
 get_conf_val() {
 	key="$1"
@@ -109,6 +111,40 @@ kill_pidfile() {
 	fi
 }
 
+release_lock() {
+	rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+	rmdir "$LOCK_DIR" 2>/dev/null || true
+}
+
+acquire_lock() {
+	tries=0
+	while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+		if [ -f "$LOCK_DIR/pid" ]; then
+			lpid=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+			case "$lpid" in
+				""|*[!0-9]*)
+					rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+					rmdir "$LOCK_DIR" 2>/dev/null || true
+					continue
+					;;
+				*)
+					if ! kill -0 "$lpid" 2>/dev/null; then
+						rm -f "$LOCK_DIR/pid" 2>/dev/null || true
+						rmdir "$LOCK_DIR" 2>/dev/null || true
+						continue
+					fi
+					;;
+			esac
+		fi
+		tries=$((tries + 1))
+		[ "$tries" -ge 10 ] && return 1
+		sleep 1
+	done
+	echo "$$" > "$LOCK_DIR/pid" 2>/dev/null || true
+	trap 'release_lock' 0
+	return 0
+}
+
 do_stop() {
 	kill_pidfile "$WATCHDOG_PID_FILE"
 	kill_pidfile "$SSH_PID_FILE"
@@ -124,25 +160,40 @@ do_run() {
 	fi
 	[ -x /usr/bin/ssh ] || exit 0
 
+	export HOME=/root
+	mkdir -p /root/.ssh 2>/dev/null || true
+	chmod 700 /root /root/.ssh 2>/dev/null || true
+	if [ -f "$KNOWN_HOSTS_PERSIST" ] && [ ! -f /root/.ssh/known_hosts ]; then
+		cp -f "$KNOWN_HOSTS_PERSIST" /root/.ssh/known_hosts 2>/dev/null || true
+		chmod 600 /root/.ssh/known_hosts 2>/dev/null || true
+	fi
+
 	echo "$$" > "$WATCHDOG_PID_FILE"
 	SSH_PID=""
-	trap '
-		if [ -n "$SSH_PID" ]; then
-			kill "$SSH_PID" 2>/dev/null || true
-		fi
+	SLEEP_PID=""
+	cleanup_run() {
+		trap - 0 1 2 15
+		[ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null || true
+		[ -n "$SSH_PID" ] && kill "$SSH_PID" 2>/dev/null || true
 		rm -f "$SSH_PID_FILE" 2>/dev/null || true
 		if [ "$(cat "$WATCHDOG_PID_FILE" 2>/dev/null)" = "$$" ]; then
 			rm -f "$WATCHDOG_PID_FILE" 2>/dev/null || true
 		fi
 		exit 0
-	' TERM INT EXIT
+	}
+	trap 'cleanup_run' 0 1 2 15
 
 	while true; do
 		read_cfg
-		if [ "$SSHJ_EN" != "1" ] || ! is_valid_ident "$SSHJ_USER" || ! is_valid_ident "$SSHJ_HOST"; then
+		if [ "$SSHJ_EN" != "1" ] || ! is_valid_ident "$SSHJ_USER" || ! is_valid_ident "$SSHJ_HOST" || \
+		   ! is_valid_server "$SSHJ_SERVER" || ! is_valid_port "$SSHJ_PORT"; then
 			break
 		fi
-		/usr/bin/ssh -yy -N -K 30 -I 0 -o ExitOnForwardFailure=yes \
+		SSH_OPT=""
+		if ! grep -q "^${SSHJ_SERVER} " /root/.ssh/known_hosts 2>/dev/null; then
+			SSH_OPT="-y"
+		fi
+		/usr/bin/ssh $SSH_OPT -N -K 30 -I 0 -o ExitOnForwardFailure=yes \
 			-R "${SSHJ_HOST}:${SSHJ_PORT}:127.0.0.1:22" \
 			"${SSHJ_USER}@${SSHJ_SERVER}" </dev/null >"$LOG_FILE" 2>&1 &
 		SSH_PID=$!
@@ -150,7 +201,10 @@ do_run() {
 		wait "$SSH_PID" 2>/dev/null || true
 		SSH_PID=""
 		rm -f "$SSH_PID_FILE" 2>/dev/null || true
-		sleep 15
+		sleep 15 &
+		SLEEP_PID=$!
+		wait "$SLEEP_PID" 2>/dev/null || true
+		SLEEP_PID=""
 	done
 }
 
@@ -172,12 +226,15 @@ do_start() {
 
 case "$1" in
 	start)
+		acquire_lock || exit 1
 		do_start
 		;;
 	stop)
+		acquire_lock || exit 1
 		do_stop
 		;;
 	restart)
+		acquire_lock || exit 1
 		do_stop
 		sleep 1
 		do_start

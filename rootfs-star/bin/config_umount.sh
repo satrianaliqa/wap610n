@@ -10,8 +10,19 @@ CONFIG_FILE=/tmp/fs.img
 CONFIG_GZ=${CONFIG_FILE}.gz
 CONFIG_MNT=/mnt/jffs2
 CONFIG_MAX_SIZE=131072
+CONFIG_HASH_FILE=/tmp/.config_saved.hash
 DIAG_LOG=/bin/diag_log.sh
 ERR_FLAG=/tmp/config_save.err
+
+calc_config_hash() {
+	find "$CONFIG_MNT" -path "$CONFIG_MNT/lost+found" -prune -o \( -type f -o -type l \) -print 2>/dev/null | sort | while IFS= read -r f; do
+		if [ -L "$f" ]; then
+			printf 'L %s -> %s\n' "$f" "$(readlink "$f" 2>/dev/null)"
+		else
+			md5sum "$f" 2>/dev/null
+		fi
+	done | md5sum 2>/dev/null | awk '{print $1}'
+}
 
 save_fail() {
 	printf '%s\n' "$1" > "$ERR_FLAG" 2>/dev/null || true
@@ -92,6 +103,16 @@ then
 		fi
 	done
 	[ "$SYS_ADDED" = "1" ] && cp -f "$CONFIG_MNT/sys.conf" /tmp/sys.conf 2>/dev/null || true
+
+	CUR_HASH=$(calc_config_hash)
+	if [ -n "$CUR_HASH" ] && [ -f "$CONFIG_HASH_FILE" ]; then
+		PREV_HASH=$(cat "$CONFIG_HASH_FILE" 2>/dev/null)
+		if [ "$CUR_HASH" = "$PREV_HASH" ]; then
+			rm -f "$ERR_FLAG" 2>/dev/null || true
+			echo " ($$) Configuration unchanged; skipping NOR flash write"
+			exit 0
+		fi
+	fi
 	if ! mount -o remount,ro "$CONFIG_MNT" 2>/dev/null; then
 		sleep 1
 		sync
@@ -133,6 +154,7 @@ fi
 # Skip NOR flash erase/write if /dev/mtdblock4 already contains the exact compressed image
 if simpdiff -s "$CONFIG_GZ" "$CONFIG_BLOCK" >/dev/null 2>&1
 then
+	[ -n "$CUR_HASH" ] && printf '%s\n' "$CUR_HASH" > "$CONFIG_HASH_FILE" 2>/dev/null || true
 	rm -f "$ERR_FLAG" 2>/dev/null || true
 	echo " ($$) Configuration on flash is already up to date"
 	exit 0
@@ -173,6 +195,7 @@ do
 	simpdiff -s "$CONFIG_GZ" "$CONFIG_BLOCK"
 done
 
+[ -n "$CUR_HASH" ] && printf '%s\n' "$CUR_HASH" > "$CONFIG_HASH_FILE" 2>/dev/null || true
 rm -f "$ERR_FLAG" 2>/dev/null || true
 echo " ($$) Configuration saved (in $CP_RETRY_COUNT retry attempts)"
 exit 0

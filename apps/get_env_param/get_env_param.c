@@ -123,8 +123,6 @@ int main(int argc, char *argv[])
 		fclose(f);
 		return 1;
 	}
-	raw_buf[CFG_ENV_SIZE - 1] = '\0';
-
 	memcpy(&stored_crc, raw_buf, ENV_HEADER_SIZE);
 	calc_crc = env_crc32(0, raw_buf + ENV_HEADER_SIZE, ENV_SIZE);
 	if (stored_crc != calc_crc) {
@@ -133,6 +131,7 @@ int main(int argc, char *argv[])
 		fclose(f);
 		return 1;
 	}
+	raw_buf[CFG_ENV_SIZE - 1] = '\0';
 
 	p = (const char *)(raw_buf + ENV_HEADER_SIZE);
 	data_end = (const char *)(raw_buf + CFG_ENV_SIZE);

@@ -175,6 +175,10 @@ load_custom_build_vars
 # Create /etc/version with full OpenWrt-style build identity
 echo "WAP610N v${FIRMWARE_VERSION} (${BUILD_GIT_BRANCH} / git-${BUILD_GIT_SHA} build ${BUILD}) - $(date -u '+%Y-%m-%d %H:%M:%S UTC')" > "${ROOTFS_DIR}/etc/version"
 
+TMP_CFG_DIR=""
+TMP_CFG_IMG=""
+trap 'rm -rf "${TMP_CFG_DIR}" "${TMP_CFG_IMG}" 2>/dev/null || true' EXIT
+
 # 5. Auto-generate mtdblock4 factory default config.img.gz from plain-text config/mtdblock4-defaults/
 if [ -f "config/mtdblock4-defaults/sys.conf" ] && [ -f "config/mtdblock4-defaults/wlan0.conf" ]; then
 	echo "Generating factory default config.img.gz from config/mtdblock4-defaults/..."
@@ -301,11 +305,39 @@ if [ -d "packages" ]; then
 	done
 fi
 
-rm -f "${ROOTFS_DIR}/root/mtlk/web/crc"
+rm -f "${ROOTFS_DIR}/LICENSE" "${ROOTFS_DIR}/README.md" "${ROOTFS_DIR}/bin/upnpd.LICENSE" \
+      "${ROOTFS_DIR}/root/mtlk/README.md" "${ROOTFS_DIR}/root/mtlk/web/LICENSE" \
+      "${ROOTFS_DIR}/root/mtlk/etc/LICENSE.txt" "${ROOTFS_DIR}/root/mtlk/driver/LICENSE.txt" \
+      "${ROOTFS_DIR}/root/mtlk/images/LICENSE.txt" "${ROOTFS_DIR}/root/mtlk/bcl/LICENSE.txt" \
+      "${ROOTFS_DIR}/bin/lsof" "${ROOTFS_DIR}/usr/bin/vmstat" \
+      "${ROOTFS_DIR}/lib/libproc-3.2.5.so" "${ROOTFS_DIR}"/lib/libz.so* \
+      "${ROOTFS_DIR}"/lib/libnsl* "${ROOTFS_DIR}"/lib/librt* \
+      "${ROOTFS_DIR}/etc/random-seed" \
+      "${ROOTFS_DIR}/root/mtlk/web/mtlkutils.js" "${ROOTFS_DIR}/root/mtlk/web/mtlkcommon.js" \
+      "${ROOTFS_DIR}/root/mtlk/etc/mtlk_wps_cmd_umedia.tcl" \
+      "${ROOTFS_DIR}/root/mtlk/web/crc" 2>/dev/null || true
 rm -f "${ROOTFS_DIR}"/etc/udhcpd/LICENSE "${ROOTFS_DIR}"/etc/udhcpd/README \
       "${ROOTFS_DIR}"/etc/udhcpc/LICENSE "${ROOTFS_DIR}"/etc/udhcpc/README \
       "${ROOTFS_DIR}"/etc/hotplug/LICENSE "${ROOTFS_DIR}"/etc/hotplug/README \
       "${ROOTFS_DIR}"/etc/hotplug.d/LICENSE "${ROOTFS_DIR}"/etc/hotplug.d/README 2>/dev/null || true
+
+# Deduplicate identical ProgModel_*.bin files via relative symlinks to save permanent SDRAM
+if [ -d "${ROOTFS_DIR}/root/mtlk/images" ] && command -v sha256sum >/dev/null 2>&1; then
+	DEDUP_COUNT=0
+	declare -A PM_SEEN=()
+	for pm in "${ROOTFS_DIR}/root/mtlk/images"/ProgModel_*.bin; do
+		[ -f "$pm" ] && [ ! -L "$pm" ] || continue
+		h=$(sha256sum "$pm" | awk '{print $1}')
+		base=$(basename "$pm")
+		if [ -n "${PM_SEEN[$h]:-}" ]; then
+			ln -sf "${PM_SEEN[$h]}" "$pm"
+			DEDUP_COUNT=$((DEDUP_COUNT + 1))
+		else
+			PM_SEEN[$h]="$base"
+		fi
+	done
+	echo "Deduplicated ${DEDUP_COUNT} identical ProgModel_*.bin files via relative symlinks (~$((DEDUP_COUNT * 9)) KB SDRAM saved)"
+fi
 
 if [ -x "tools/arm-uclibc-3.4.6/bin/arm-linux-uclibc-strip" ]; then
 	STRIP_BIN="tools/arm-uclibc-3.4.6/bin/arm-linux-uclibc-strip"
@@ -458,22 +490,18 @@ ln -sf busybox "${ROOTFS_DIR}/bin/sh" 2>/dev/null || true
 # Strip compile-time static libraries (*.a) from runtime rootfs
 rm -f "${ROOTFS_DIR}"/lib/*.a "${ROOTFS_DIR}"/usr/lib/*.a 2>/dev/null || true
 
-# Strip unstripped vendor userspace ELF binaries (never touch *.ko kernel modules)
-STRIP_BIN="${TOOLCHAIN_BIN:-tools/arm-uclibc-3.4.6/bin}/arm-linux-uclibc-strip"
-if command -v "$STRIP_BIN" >/dev/null 2>&1 || [ -x "$STRIP_BIN" ]; then
-	for vbin in "${ROOTFS_DIR}/root/mtlk/etc/drvhlpr" "${ROOTFS_DIR}/root/mtlk/etc/wpa_cli" "${ROOTFS_DIR}/root/mtlk/etc/wpa_passphrase"; do
-		[ -f "$vbin" ] && "$STRIP_BIN" "$vbin" 2>/dev/null || true
-	done
-fi
-
 # Record build UTC timestamp for offline clock fallback (BusyBox date -u format)
 date -u +"%m%d%H%M%Y.%S" > "${ROOTFS_DIR}/etc/build_time_utc" 2>/dev/null || true
 chmod 644 "${ROOTFS_DIR}/etc/build_time_utc" 2>/dev/null || true
 
-# Dynamically size ext2 ramdisk to avoid wasting permanent SDRAM on empty blocks
-ROOTFS_KB=$(du -sk "${ROOTFS_DIR}" | awk '{print $1}')
-RD_BLOCKS=$(( ((ROOTFS_KB + 1024 + 255) / 256) * 256 ))
-[ "$RD_BLOCKS" -lt 8192 ] && RD_BLOCKS=8192
+# Dynamically size ext2 ramdisk using 1 KB block sum (avoid 4 KB host FS overestimation)
+ROOTFS_KB=$(find "${ROOTFS_DIR}" \( -type f -printf '%s\n' \) -o \( -type d -printf '1024\n' \) 2>/dev/null | \
+	awk '{ kb += int(($1 + 1023) / 1024) } END { print kb + 128 }')
+if [ -z "$ROOTFS_KB" ] || [ "$ROOTFS_KB" -lt 1024 ] 2>/dev/null; then
+	ROOTFS_KB=$(du -sk "${ROOTFS_DIR}" | awk '{print $1}')
+fi
+RD_BLOCKS=$(( ((ROOTFS_KB + 768 + 255) / 256) * 256 ))
+[ "$RD_BLOCKS" -lt 6144 ] && RD_BLOCKS=6144
 [ "$RD_BLOCKS" -gt 14336 ] && RD_BLOCKS=14336
 
 echo "--> Generating ext2 ramdisk image from ${ROOTFS_DIR} (${ROOTFS_KB} KB data -> ${RD_BLOCKS} KB ext2, 1536 inodes)..."
@@ -522,8 +550,12 @@ if [ ! -f "${RD}" ] || [ $(stat -c %s "${RD}" 2>/dev/null || echo 0) -lt 1000000
 	exit 1
 fi
 
-echo "--> Compressing ramdisk image with LZMA..."
-lzma -f -z "${RD}"
+echo "--> Compressing ramdisk image with LZMA (4 MiB dictionary)..."
+if lzma --lzma1=dict=4MiB -c </dev/null >/dev/null 2>&1; then
+	lzma -f -z --lzma1=dict=4MiB "${RD}"
+else
+	lzma -f -z -5 "${RD}"
+fi
 
 if [ ! -f "${RD}.lzma" ]; then
 	echo "ERROR: Failed to compress ${RD} with LZMA!"

@@ -378,6 +378,7 @@ void websCgiGatherOutput (cgiRec *cgip)
  *			Write the HTTP header on our first pass
  */
 			if (cgip->fplacemark == 0) {
+				wp->flags &= ~WEBS_KEEP_ALIVE;
 				websWrite(wp, T("HTTP/1.0 200 OK\r\n"));
 			}
 			glseek(fdout, cgip->fplacemark, SEEK_SET);

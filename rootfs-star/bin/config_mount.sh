@@ -7,6 +7,17 @@
 CONFIG_BLOCK=/dev/mtdblock4
 CONFIG_FILE=/tmp/fs.img
 CONFIG_MNT=/mnt/jffs2
+CONFIG_HASH_FILE=/tmp/.config_saved.hash
+
+calc_config_hash() {
+	find "$CONFIG_MNT" -path "$CONFIG_MNT/lost+found" -prune -o \( -type f -o -type l \) -print 2>/dev/null | sort | while IFS= read -r f; do
+		if [ -L "$f" ]; then
+			printf 'L %s -> %s\n' "$f" "$(readlink "$f" 2>/dev/null)"
+		else
+			md5sum "$f" 2>/dev/null
+		fi
+	done | md5sum 2>/dev/null | awk '{print $1}'
+}
 
 RESTORE_DEFAULTS=0
 RESTORE_DEFAULTS_PATH=/root/mtlk/etc
@@ -72,6 +83,13 @@ then
 		exit 1
 	fi
 	RESTORE_DEFAULTS=1
+fi
+
+if [ "$RESTORE_DEFAULTS" = "0" ]; then
+	INIT_HASH=$(calc_config_hash)
+	[ -n "$INIT_HASH" ] && printf '%s\n' "$INIT_HASH" > "$CONFIG_HASH_FILE" 2>/dev/null || true
+else
+	rm -f "$CONFIG_HASH_FILE" 2>/dev/null || true
 fi
 
 # Release lock (before restore defaults - because that can call mount recursively)

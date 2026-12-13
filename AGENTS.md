@@ -1,6 +1,6 @@
 # 📡 WAP610N Master Engineering Directives & Agent Specification
 
-Master operational directives and invariants for the **Cisco Linksys WAP610N Unified Firmware & BSP Platform** (**1 Board `STR8132`, 1 Product `WAP610N`, 1 Source Tree**).
+Master operational directives and invariants for the **Cisco Linksys WAP610N Unified Firmware & BSP Platform** (**1 Board `STR9100` (`FA526`), 1 Product `WAP610N`, 1 Source Tree**).
 
 ---
 
@@ -33,7 +33,7 @@ Rules that **MUST ALWAYS BE FOLLOWED WITHOUT EXCEPTION**:
 
 ## 2. 🏗️ Hardware, GPIO & Flash Quick Reference
 
-- **SoC / Memory / Flash**: Cavium STR8132 (ARM922T @ 200 MHz), 32 MB SDRAM, 4 MiB NOR Flash (`0x10000000–0x10400000`), Device ID `0x0012`.
+- **SoC / Memory / Flash**: Cavium / Star Semi STR9100 (Star Orion, Faraday FA526 ARMv4 @ 200 MHz), 32 MB SDRAM, 4 MiB NOR Flash (`0x10000000–0x10400000`), Device ID `0x0012`.
 - **GPIOs**: `GPIO 13` WPS Button (`/dev/gpio13`), `GPIO 3` Reset Button (`/dev/gpio3`, `/dev/rdflt0`), `GPIO 0` Power LED (`/dev/led0`), `GPIO 2` WPS LED (`/dev/gpio2`), `UART0` `/dev/ttyS0` (`38400 8N1`).
 - **Flash MTD Map**: `mtdblock1` U-Boot (128 KB) | `mtdblock3` NVRAM (64 KB) | `mtdblock2` Firmware (`0x10040000–0x103DFFFF`, max `3,801,088 B`) | `mtdblock4` ConfigFS (`0x103E0000`, 128 KB `config.img.gz`).
 - Full hardware details & diagrams: [`boards/star-6.7.2-mtlk-U-Media-vela/README.md`](boards/star-6.7.2-mtlk-U-Media-vela/README.md).

@@ -30,7 +30,9 @@ SEE ALSO:
 #include <linux/fs.h>
 #include <unistd.h>
 #include <errno.h>
+#include <signal.h>
 pthread_t gBurnThread;
+static pthread_mutex_t gBurnLock = PTHREAD_MUTEX_INITIALIZER;
 static int gBurnPostIsSysMalloc = 0;
 extern int waitOtherProcess;
 #endif
@@ -93,10 +95,11 @@ void *MT_BurnAndVerifyImage(void* data)
 	debug_printf("MT_BurnAndVerifyImage:Into MT_BurnAndVerifyImage function.(pid=%d)\n", getpid());
 
 	// Checksum for the uploaded file
+	pthread_mutex_lock(&gBurnLock);
 	gMTBurnParams.burnState = checksum_e;
 	gMTBurnParams.precentComplete = 0;
-
 	sprintf(gMTBurnParams.errorMessage,"Flash update in progress - do not interrupt this process !");
+	pthread_mutex_unlock(&gBurnLock);
 
 
 	// Make sure to override the ending checksum in the current image header
@@ -143,20 +146,19 @@ void *MT_BurnAndVerifyImage(void* data)
 	}
 
 	// Burning
-	gMTBurnParams.burnState = burning_e;
-	gMTBurnParams.precentComplete = 0;
-
-	//doSystem("ps | grep webs > /dev/console");
 	for (retryCount = 0; retryCount<gMTBurnParams.retryCount && !verifiedOk;retryCount++)
 	{
-		locWrite = 0;
-		numLeft = gMTBurnParams.imageSize;
-		debug_printf("MT_BurnAndVerifyImage: gMTBurnParams.retryCount=%d(pid=%d)\n", gMTBurnParams.retryCount, getpid());
-		
+		pthread_mutex_lock(&gBurnLock);
+		gMTBurnParams.burnState = burning_e;
+		gMTBurnParams.precentComplete = 0;
 		if (retryCount>0)
 		{
 			sprintf(gMTBurnParams.errorMessage,"Flash update in progress - do not interrupt this process !(retry %d)",retryCount+1);
 		}
+		pthread_mutex_unlock(&gBurnLock);
+		locWrite = 0;
+		numLeft = gMTBurnParams.imageSize;
+		debug_printf("MT_BurnAndVerifyImage: gMTBurnParams.retryCount=%d(pid=%d)\n", gMTBurnParams.retryCount, getpid());
 		if ((fp = fopen(gMTBurnParams.fName, "w+b")) != NULL)
 		{
 			unlink("/var/fw_upgrade_status");
@@ -233,8 +235,10 @@ void *MT_BurnAndVerifyImage(void* data)
 			debug_printf("MT_BurnAndVerifyImage: gMTBurnParams.precentComplete = 100!!\n");
 
 			// Verifying
+			pthread_mutex_lock(&gBurnLock);
 			gMTBurnParams.burnState = verifying_e;
 			gMTBurnParams.precentComplete = 0;
+			pthread_mutex_unlock(&gBurnLock);
 			numLeft = gMTBurnParams.imageSize;
 			locVerify = 0;
 			debug_printf("MT_BurnAndVerifyImage: Trying to open file %s\n", gMTBurnParams.fName);
@@ -290,8 +294,6 @@ void *MT_BurnAndVerifyImage(void* data)
 	if (gMTBurnParams.postData) {
 		if (gBurnPostIsSysMalloc) {
 			free(gMTBurnParams.postData);
-		} else {
-			bfree(B_L, gMTBurnParams.postData);
 		}
 		gMTBurnParams.postData = NULL;
 	}
@@ -302,17 +304,21 @@ void *MT_BurnAndVerifyImage(void* data)
 	if (verifiedOk != 1)
 	{
 		debug_printf("MT_BurnAndVerifyImage: verifiedOk != 1\n");
+		pthread_mutex_lock(&gBurnLock);
 		gMTBurnParams.precentComplete = -1;
 		gMTBurnParams.burnState = error_e;
 		sprintf(gMTBurnParams.errorMessage,T("Error : Error verifying image at location %d<br>ferror=%d"), locVerify, ferror_val);
+		pthread_mutex_unlock(&gBurnLock);
 		unlink("/var/firmware_upgrading");
 	}
 	else
 	{
 		debug_printf("MT_BurnAndVerifyImage: verifiedOk = 1\n");
+		pthread_mutex_lock(&gBurnLock);
 		gMTBurnParams.errorMessage[0]='\0';
 		gMTBurnParams.burnState = done_e;
 		gMTBurnParams.precentComplete = 100;
+		pthread_mutex_unlock(&gBurnLock);
 		
 		
 		unlink("/var/firmware_upgrading");
@@ -343,22 +349,28 @@ void MT_WriteRedirectScript(webs_t wp, char_t* newUrl)
 		return;
 	}
 
-	/* Sanitize URL: filter out dangerous characters ', ", <, >, ;, \ to prevent XSS (W-11) */
+	/* Sanitize URL: filter out dangerous characters ', ", <, >, ;, \, CR, LF to prevent XSS */
 	src = newUrl;
 	dst = cleanUrl;
 	while (*src != '\0' && (dst - cleanUrl) < (int)(sizeof(cleanUrl) - 1)) {
-		if (*src != '\'' && *src != '\"' && *src != '<' && *src != '>' && *src != ';' && *src != '\\') {
+		if (*src != '\'' && *src != '\"' && *src != '<' && *src != '>' &&
+		    *src != ';' && *src != '\\' && *src != '\r' && *src != '\n') {
 			*dst++ = *src;
 		}
 		src++;
 	}
 	*dst = '\0';
 
-//	websWrite(wp, T("content-type: text/html"));
+	/* Reject scheme URLs (http:, javascript:, etc.) and protocol-relative // URLs */
+	if (strchr(cleanUrl, ':') != NULL || (cleanUrl[0] == '/' && cleanUrl[1] == '/')) {
+		gstrncpy(cleanUrl, T("/admin/upgrade.asp"), sizeof(cleanUrl) - 1);
+		cleanUrl[sizeof(cleanUrl) - 1] = '\0';
+	}
+
 	websWrite(wp, T("<HTML><HEAD></HEAD><BODY>"));
 	websWrite(wp, T("<script type=\"text/javascript\">\n"));
 	websWrite(wp, T("<!--\n"));
-	if (strstr(cleanUrl, "http://"))
+	if (cleanUrl[0] == '/')
 		websWrite(wp, T("window.location = '%s'\n"), cleanUrl);
 	else
 		websWrite(wp, T("window.location = '%s%s'\n"), webLocPrefix, cleanUrl);
@@ -639,6 +651,7 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 			websDone(wp, 200);
 			debug_printf("upldForm: Leave here.(1) (pid=%d)\n", getpid());
 		} else {
+			signal(SIGCHLD, SIG_DFL);
 			for (fd = 3; fd < 256; fd++) {
 				close(fd);
 			}
@@ -877,6 +890,7 @@ void BurnImage(webs_t wp, char_t * path, char_t * query)
 #endif
 	int			 fileNameValid = 1;
 	int			 retryVal = 3;
+	char_t		*sysCopy = NULL;
 
     a_assert(websValid(wp));
 
@@ -989,35 +1003,53 @@ void BurnImage(webs_t wp, char_t * path, char_t * query)
 			if (retryVal < 1 || retryVal > 5) {
 				retryVal = 3;
 			}
-			gMTBurnParams.retryCount = retryVal;
-			gMTBurnParams.burnState = checksum_e;
-			gMTBurnParams.fileContent = wp->FileContent;
-			gstrcpy(gMTBurnParams.fName, targetFile);
-			gMTBurnParams.imageSize = wp->FileContentLen;
-			gMTBurnParams.postData = wp->postData;
-			gBurnPostIsSysMalloc = (wp->flags & WEBS_SYS_MALLOC_POST) ? 1 : 0;
-			gMTBurnParams.precentComplete = 0;
-			wp->postData = NULL;
-
-			/* Write GPIO/flag directly and batch daemon shutdown into one shell call
-			 * to avoid repeated fork() spikes under -lpthread while holding ~3.8 MB. */
-			writeProcOrFlagFile("/dev/gpio2", "2\n");
-			writeProcOrFlagFile("/var/firmware_upgrading", "1\n");
-			doSystem("killall upnpd udhcpc wpa_supplicant >/dev/null 2>&1; "
-				"pkill -f '[m]tlk_upnpd_monitor\\.sh|[m]tlk_pbc_reboot\\.sh|[W]PS_PBC\\.sh' >/dev/null 2>&1; "
-				"cd /root/mtlk/etc && ./mtlk_wps_cmd.tcl stop >/dev/null 2>&1");
-
-			if (pthread_create(&gBurnThread, NULL, &MT_BurnAndVerifyImage, NULL) != 0) {
-				unlink("/var/firmware_upgrading");
-				gMTBurnParams.burnState = error_e;
-				gMTBurnParams.precentComplete = -1;
-				gsprintf(gMTBurnParams.errorMessage, T("Error : Failed to start burn thread<br>"));
-				wp->postData = gMTBurnParams.postData;
-				gMTBurnParams.postData = NULL;
-				gMTBurnParams.fileContent = NULL;
-				gBurnPostIsSysMalloc = 0;
+			if (wp->flags & WEBS_SYS_MALLOC_POST) {
+				gMTBurnParams.fileContent = wp->FileContent;
+				gMTBurnParams.postData = wp->postData;
+				gBurnPostIsSysMalloc = 1;
+				wp->postData = NULL;
 			} else {
-				pthread_detach(gBurnThread);
+				sysCopy = (char_t *)malloc((size_t)wp->FileContentLen);
+				if (sysCopy == NULL) {
+					gsprintf(gMTBurnParams.errorMessage, T("Error : Insufficient memory to stage firmware burn.<br>"));
+					gMTBurnParams.burnState = error_e;
+					gMTBurnParams.precentComplete = -1;
+				} else {
+					memcpy(sysCopy, wp->FileContent, (size_t)wp->FileContentLen);
+					gMTBurnParams.fileContent = sysCopy;
+					gMTBurnParams.postData = sysCopy;
+					gBurnPostIsSysMalloc = 1;
+				}
+			}
+			if (gMTBurnParams.fileContent != NULL) {
+				gMTBurnParams.retryCount = retryVal;
+				gMTBurnParams.burnState = checksum_e;
+				gstrcpy(gMTBurnParams.fName, targetFile);
+				gMTBurnParams.imageSize = wp->FileContentLen;
+				gMTBurnParams.precentComplete = 0;
+
+				/* Write GPIO/flag directly and batch daemon shutdown into one shell call
+				 * to avoid repeated fork() spikes under -lpthread while holding ~3.8 MB. */
+				writeProcOrFlagFile("/dev/gpio2", "2\n");
+				writeProcOrFlagFile("/var/firmware_upgrading", "1\n");
+				doSystem("killall upnpd udhcpc wpa_supplicant >/dev/null 2>&1; "
+					"pkill -f '[m]tlk_upnpd_monitor\\.sh|[m]tlk_pbc_reboot\\.sh|[W]PS_PBC\\.sh' >/dev/null 2>&1; "
+					"cd /root/mtlk/etc && ./mtlk_wps_cmd.tcl stop >/dev/null 2>&1");
+
+				if (pthread_create(&gBurnThread, NULL, &MT_BurnAndVerifyImage, NULL) != 0) {
+					unlink("/var/firmware_upgrading");
+					gMTBurnParams.burnState = error_e;
+					gMTBurnParams.precentComplete = -1;
+					gsprintf(gMTBurnParams.errorMessage, T("Error : Failed to start burn thread<br>"));
+					if (gMTBurnParams.postData != NULL && gBurnPostIsSysMalloc) {
+						free(gMTBurnParams.postData);
+					}
+					gMTBurnParams.postData = NULL;
+					gMTBurnParams.fileContent = NULL;
+					gBurnPostIsSysMalloc = 0;
+				} else {
+					pthread_detach(gBurnThread);
+				}
 			}
 		}
 	}
@@ -1027,13 +1059,6 @@ void BurnImage(webs_t wp, char_t * path, char_t * query)
 		unlink("/var/firmware_upgrading");
 	}
 	printf("BurnImage: gMTBurnParams.precentComplete:%d\n", gMTBurnParams.precentComplete);
-	{
-		FILE *conFp = fopen("/dev/console", "w");
-		if (conFp != NULL) {
-			fprintf(conFp, "BurnImage: gMTBurnParams.precentComplete:%d(pid=%d)\n", gMTBurnParams.precentComplete, getpid());
-			fclose(conFp);
-		}
-	}
 	if (wp->postData != NULL)
 	{
 		if (wp->flags & WEBS_SYS_MALLOC_POST) {

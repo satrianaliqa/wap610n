@@ -204,6 +204,7 @@ void resetToDefault(webs_t wp, char_t *path, char_t *query)
 		websRedirect(wp, T("/reboot_page.asp"));
 		return;
 	} else {
+		signal(SIGCHLD, SIG_DFL);
 		closeInheritedFds();
 		debug_printf("resetToDefault: 2. pid=%d\n", getpid());
 		waitRedirectPage();
@@ -294,7 +295,7 @@ void websPreserveCustomSysConf(const char *wirelessMgmtOverride)
 	};
 	static const char * const defaults[7] = {
 		"1",
-		"1",
+		"0",
 		"1",
 		"0",
 		"0",
@@ -365,6 +366,7 @@ void management(webs_t wp, char_t *path, char_t *query)
 			websRedirect(wp, T("/reboot_page.asp"));
 			return;
 		} else {
+			signal(SIGCHLD, SIG_DFL);
 			closeInheritedFds();
 			debug_printf("management(reboot): 2. pid=%d\n", getpid());
 			system("echo 2 > /dev/gpio2");
@@ -416,6 +418,7 @@ void management(webs_t wp, char_t *path, char_t *query)
 			websRedirect(wp, T("/wait_page.asp"));
 			return;
 		} else {
+			signal(SIGCHLD, SIG_DFL);
 			closeInheritedFds();
 			debug_printf("management(save): 2. pid=%d\n", getpid());
 			waitRedirectPage();

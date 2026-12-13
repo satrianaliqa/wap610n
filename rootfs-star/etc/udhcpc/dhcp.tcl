@@ -688,6 +688,7 @@ if {[info exists ::argv]} {
 				}
 				log "IP has not changed."
 			}
+			if {[file executable /bin/timesync.sh]} { catch {exec /bin/timesync.sh --once >/dev/null 2>&1 &} }
 			
 			# Terminate event handling
 			#catch {exec rm -f /var/gui_wps_waiting}

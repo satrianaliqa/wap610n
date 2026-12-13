@@ -4,6 +4,16 @@ source ini.tcl
 
 set driverApiHandler {}
 
+proc shell_quote {s} {
+	regsub -all {'} $s {'\''} s
+	return "'$s'"
+}
+
+proc sanitize_shell_val {s} {
+	regsub -all {[\r\n;`$|&<>()\\"\']} $s "" s
+	return $s
+}
+
 ###################################
 #		TCL functions to be used by the driver api.ini
 ###################################
@@ -184,16 +194,17 @@ proc DriverSetAll {interface conf_file} {
 	set contents [split $contents "\n"]
 	foreach line $contents {
 		if {[regexp {(.*) = (.*)} $line all param value] == 1} {
+			regsub -all {\r} $value "" value
 			if {$param == "WepEncryption"} {
-				set wep $value
+				set wep [sanitize_shell_val $value]
 				continue
 			}
 		
 			#june.chen, 2011-08-03, workaround for handling special char like '()"
 			if {$param == "NonProc_ESSID" || $param == "Wildcard_ESSID"} {
-				regsub -all {"} $value "\\\"" value
-				regsub -all {`} $value "\\\`" value
-				set value "\"$value\""
+				set value [shell_quote $value]
+			} else {
+				set value [sanitize_shell_val $value]
 			}
 
 			set ret [DriverSet $interface $param $value]
@@ -221,11 +232,11 @@ proc DriverSetAll {interface conf_file} {
 		return ''
 	}
 	set contents [split $contents "\n"]
-	regexp {BridgeMode = ([0-9])} $contents all value	
-	set ret [DriverSet wlan0 BridgeMode $value]
-	if {$ret != ""} {
-		puts $conf_param $ret
-		#eval "exec $ret"
+	if {[regexp {BridgeMode = ([0-9])} $contents all bm_val] == 1} {
+		set ret [DriverSet wlan0 BridgeMode $bm_val]
+		if {$ret != ""} {
+			puts $conf_param $ret
+		}
 	}
 	puts $conf_param "echo DriverSET Param is DONE"
 	close $conf_param
@@ -242,4 +253,14 @@ if {[info exists ::argv]} {
 	}		
 } else {
 	set driverApiHandler {}
+
+proc shell_quote {s} {
+	regsub -all {'} $s {'\''} s
+	return "'$s'"
+}
+
+proc sanitize_shell_val {s} {
+	regsub -all {[\r\n;`$|&<>()\\"\']} $s "" s
+	return $s
+}
 }

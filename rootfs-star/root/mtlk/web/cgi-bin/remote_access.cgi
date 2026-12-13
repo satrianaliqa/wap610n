@@ -33,7 +33,7 @@ fi
 if [ "$REQUEST_METHOD" = "POST" ] && [ -n "$HTTP_HOST" ]; then
     SRC_ORIGIN="${HTTP_ORIGIN:-$HTTP_REFERER}"
     if [ -n "$SRC_ORIGIN" ]; then
-        SRC_HOST=$(printf '%s' "$SRC_ORIGIN" | sed -e 's#^https\?://##' -e 's#/.*$##')
+        SRC_HOST=$(printf '%s' "$SRC_ORIGIN" | sed -e 's#^https://##' -e 's#^http://##' -e 's#/.*$##')
         if [ -n "$SRC_HOST" ] && [ "$SRC_HOST" != "$HTTP_HOST" ]; then
             echo "Status: 403 Forbidden"
             echo "Content-Type: application/json"

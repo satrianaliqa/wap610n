@@ -8,7 +8,7 @@ Spesifikasi hardware, pinout GPIO, dan layout partisi NOR Flash 4 MB untuk **Cis
 
 | Komponen | Spesifikasi Teknis | Keterangan Register / File |
 | :--- | :--- | :--- |
-| **SoC / CPU** | Cavium / Star Semi STR8132 (CNS2132) | ARM922T Core (ARMv4T), 200 MHz |
+| **SoC / CPU** | Cavium / Star Semi STR9100 (Star Orion) | Faraday FA526 Core (ARMv4, no Thumb), 200 MHz |
 | **RAM** | 32 MB SDRAM | Memory map: `0x00000000 - 0x02000000` |
 | **Flash ROM** | CFeon EN29LV320BB-70TIP (4 MiB NOR) | Memory map: `0x10000000 - 0x10400000` |
 | **Ethernet PHY** | Realtek RTL8201CP (10/100 Mbps) | `rtl8201cp_init(0)` di `umedia_vela.h` (`eth0`) |
@@ -20,8 +20,8 @@ Spesifikasi hardware, pinout GPIO, dan layout partisi NOR Flash 4 MB untuk **Cis
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                          CISCO LINKSYS WAP610N                          │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  Cavium / Star Semiconductor STR8132 (CNS2132) SoC                      │
-│  • ARM922T Core @ 200 MHz (ARMv4T)  • 32 MB SDRAM  • 4 MB Parallel NOR  │
+│  Cavium / Star Semiconductor STR9100 (Star Orion) SoC                     │
+│  • Faraday FA526 @ 200 MHz (ARMv4)  • 32 MB SDRAM  • 4 MB Parallel NOR  │
 ├──────────────────┬────────────────────┬────────────────┬────────────────┤
 │ Flash ROM        │ Ethernet PHY       │ Wireless Radio │ UART0 Console  │
 │ EON EN29LV320BB  │ Realtek RTL8201CP  │ Metalink MTLK  │ 38400 8N1 3.3V │

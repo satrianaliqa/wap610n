@@ -29,6 +29,7 @@
 *.gdb
 .libs/
 /apps/busybox-1.8.1/busybox*
+/apps/WebServer/LINUX/webs
 /apps/busybox-1.8.1/Makefile.size
 /apps/busybox-1.8.1/.config.BAKUP
 /apps/busybox-1.8.1/.kconfig.d

@@ -4,7 +4,6 @@ ip_config_method=`awk -F "=" '/^ip_config_method/ {str = $2; gsub(/ /, "", str);
 
 if [ "$1" = "start" ]
 then
-	echo "gui_wps_init.sh: start." > /dev/console
 	rm -f /var/success_get_ip
 	rm -f /var/assign_get_ip
 	rm -f /var/currentIP
@@ -21,11 +20,11 @@ then
 	/root/mtlk/etc/umedia_kill_process.sh wpsCleanTempClock.sh
 	echo 1 > /var/webCommit
 	echo 1 > /var/gui_wps_waiting
-	echo `cat /proc/uptime | awk -F \".\" '{print $1}'` > /var/wps_start_time
-	echo `cat /proc/uptime | awk -F \".\" '{print $1}'` > /var/wps_current_time
+	read wps_up _ < /proc/uptime 2>/dev/null || wps_up=0
+	echo "${wps_up%%.*}" > /var/wps_start_time
+	echo "${wps_up%%.*}" > /var/wps_current_time
 	/root/mtlk/web/wpsCleanTempClock.sh 180 &
 elif [ "$1" = "stop" ]; then
-	echo "gui_wps_init.sh: stop.###########################################################" > /dev/console
 	sleep 5
 	#rm -f /tmp/wps_current_status
 #	rm -f /var/Get_IPInfo_From_DHCP

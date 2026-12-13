@@ -88,15 +88,17 @@ function check_params()
 
 function build_kernel()
 {
-	pushd kernel/linux-2.6.16-star > /dev/null
+	local JOBS
+	JOBS=$(nproc 2>/dev/null || echo 3)
+	pushd kernel/linux-2.6.16-star > /dev/null || exit 1
 	export PATH="$(pwd)/../../tools/arm-uclibc-3.4.6/bin/:$PATH"
-	make zImage -j3 2>&1 | tee -a "$LOGFILE"
+	make zImage -j"${JOBS}" 2>&1 | tee -a "$LOGFILE"
 	if [ $? -ne 0 ]; then
 		echo "Failed to build kernel zImage" | tee -a "$LOGFILE"
 		exit 1
 	fi
 	echo "Making dynamic modules" | tee -a "$LOGFILE"
-	make modules 2>&1 | tee -a "$LOGFILE"
+	make modules -j"${JOBS}" 2>&1 | tee -a "$LOGFILE"
 	if [ $? -ne 0 ]; then
 		echo "Failed to build kernel modules" | tee -a "$LOGFILE"
 		exit 1
@@ -126,19 +128,23 @@ function build_apps()
 function build_webs()
 {
 	echo "--> Building GoAhead WebServer (apps/WebServer)..."
-	cd "${WEBSERVER_PATH}"
+	cd "${WEBSERVER_PATH}" || exit 1
 	./release.sh 2>&1 | tee -a "$LOGFILE"
 	if [ $? -ne 0 ]; then
 		echo "Failed to build WebServer" | tee -a "$LOGFILE"
 		exit 1
 	fi
-	cd "${ROOTDIR}"
+	cd "${ROOTDIR}" || exit 1
 }
 
 function pack_firmware()
 {
-	cd "${ROOTDIR}"
-	devscripts/count_version.sh "${MODENAME}"
+	cd "${ROOTDIR}" || exit 1
+	devscripts/count_version.sh "${MODENAME}" 2>&1 | tee -a "$LOGFILE"
+	if [ $? -ne 0 ]; then
+		echo "Failed to compute firmware version" | tee -a "$LOGFILE"
+		exit 1
+	fi
 
 	mkdir -p "${ROOTDIR}/output" "${ROOTDIR}/images"
 	rm -f "${ROOTDIR}/images/ramdisk_2.6.16.img.lzma"
@@ -219,16 +225,15 @@ if [ $MAKE_CLEAN -eq 1 ]; then
 		E_TOPDIR="${ROOTDIR}/apps" make -C "$(dirname "$pkg_mk")" -f Makefile.pkg CLEAN 2>&1 | tee -a "$LOGFILE" || true
 	done
 
-	cd kernel/linux-2.6.16-star
+	cd kernel/linux-2.6.16-star || exit 1
 	export PATH="$(pwd)/../../tools/arm-uclibc-3.4.6/bin/:$PATH"
 	make clean 2>&1 | tee -a "$LOGFILE"
-	cd - > /dev/null
+	cd - > /dev/null || exit 1
 	rm -rf images/* output/*
 	rm -f "${ROOTDIR}/kernel/linux-2.6.16-star/.config.old" "${ROOTDIR}/kernel/linux-2.6.16-star/.version"
+	rm -f "${ROOTDIR}/kernel/linux-2.6.16-star/.config"
 	if [ -f "${ROOTDIR}/boards/star-6.7.2-mtlk-U-Media-vela/kernel/.config" ]; then
 		cp -f "${ROOTDIR}/boards/star-6.7.2-mtlk-U-Media-vela/kernel/.config" "${ROOTDIR}/kernel/linux-2.6.16-star/.config"
-	else
-		rm -f "${ROOTDIR}/kernel/linux-2.6.16-star/.config"
 	fi
 fi
 

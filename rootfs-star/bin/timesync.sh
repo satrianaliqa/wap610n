@@ -57,6 +57,11 @@ try_http_date() {
 set_fallback_time
 
 if [ "$1" = "--once" ]; then
+	LOCK_DIR="/tmp/timesync.lock"
+	if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+		exit 0
+	fi
+	trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' 0
 	if try_http_date 1.1.1.1 80 || try_http_date connectivitycheck.gstatic.com 80; then
 		echo "synced: $(date -u 2>/dev/null)" > "$LOG_FILE"
 		exit 0
@@ -65,7 +70,7 @@ if [ "$1" = "--once" ]; then
 	exit 1
 fi
 
-for delay in 12 45 120; do
+for delay in 12 45 120 300 300 300 300; do
 	sleep "$delay"
 	if has_default_route; then
 		if try_http_date 1.1.1.1 80 || try_http_date connectivitycheck.gstatic.com 80; then

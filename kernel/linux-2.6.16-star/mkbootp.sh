@@ -12,8 +12,6 @@ fi
 
 rm -f arch/arm/boot/bootp/*.o
 rm -f arch/arm/boot/bootp/bootp
-rm -f arch/arm/boot/Image
-rm -f arch/arm/boot/zImage
 rm -f arch/arm/boot/bootpImage
 
 # Pre-compile mkcsum host utility
@@ -45,10 +43,5 @@ fi
 
 mkdir -p "$ROOT_DIR/output"
 cp -vf System.map arch/arm/boot/bootpImage "$ROOT_DIR/output/"
-
-# ArnonM's setup
-if [ -e /tftpboot ]; then
-	cp -vf System.map arch/arm/boot/bootpImage /tftpboot
-fi
 
 exit 0

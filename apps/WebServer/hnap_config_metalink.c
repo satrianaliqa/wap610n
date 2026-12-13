@@ -392,10 +392,22 @@ int hnap_getClientGateway(char *gateway)
 int MT_detect_link_with_ping(char *gateway)
 {
 	char command[128];
+	char line[256];
+	FILE *fp;
+	int reachable = 0;
+
 	if (!gateway || !*gateway || strcmp(gateway, "0.0.0.0") == 0) return 0;
 	if (!hnap_validate_ipaddr(gateway)) return 0;
-	snprintf(command, sizeof(command), "/bin/ping -c 1 -W 1 %s >/dev/null 2>&1", gateway);
-	return (system(command) == 0) ? 1 : 0;
+	snprintf(command, sizeof(command), "/bin/ping -c 1 -W 1 %s 2>/dev/null", gateway);
+	fp = popen(command, "r");
+	if (fp == NULL) return 0;
+	while (fgets(line, sizeof(line), fp) != NULL) {
+		if (strstr(line, "bytes from") != NULL || strstr(line, "1 packets received") != NULL) {
+			reachable = 1;
+		}
+	}
+	pclose(fp);
+	return reachable;
 }
 
 /*int hnap_detect_link_by_packets(void)

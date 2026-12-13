@@ -49,11 +49,13 @@ int get_station_link_status(void)
 
 int expose_wps_status(int statusCode)
 {
-	FILE *fp = fopen("/tmp/hnap_wps_status", "w");
+	FILE *fp = fopen("/tmp/hnap_wps_status.tmp", "w");
 	if (fp) {
 		fprintf(fp, "%d\n", statusCode);
-		fclose(fp);
-		return 0;
+		if (fclose(fp) == 0 && rename("/tmp/hnap_wps_status.tmp", "/tmp/hnap_wps_status") == 0) {
+			return 0;
+		}
+		unlink("/tmp/hnap_wps_status.tmp");
 	}
 	return -1;
 }
@@ -149,6 +151,7 @@ int main(int argc, char *argv[])
 		}		
 	}
 
+	retry = 0;
 	while(1){
 		if(gotSignal){
 			goto End;
