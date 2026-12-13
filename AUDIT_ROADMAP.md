@@ -61,6 +61,8 @@ Audit menyeluruh terhadap seluruh subsistem kode sumber untuk menuntaskan bug st
 - [x] **ST-22** `rootfs-star/root/mtlk/etc/umedia_kill_process.sh` & `mtlk_linkstat_event.sh` & `dhcp_timer.sh`: lewati proses zombie (`Z`) di `umedia_kill_process.sh` (hilangkan hang 10 detik), deduplikasi `dhcp_timer.sh` via `/tmp/dhcp_timer.pid`, pindahkan `sleep 10` + `force_ethpc_renew_ip` ke background subshell dengan cek ulang status link, hapus skrip mati `mtlk_linkstat_event_jacky.sh`.
 - [x] **ST-23** `rootfs-star/etc/udhcpc/dhcp.tcl`: perbaiki `route del default gw 0.0.0.0` → `route del default dev $iface`, buat `auto_ap_turn_off` fail-closed + cek ukuran non-zero agar tidak pernah mengosongkan `sys.conf`, validasi integer pada `advance_retry_count`, kill `udhcpc` lama saat `startup`, strip `\r` di `get_parameter`, batasi ukuran `/tmp/dhcp.log` ≤ 32 KB, dan masukkan `ls /dev/pts` ke dalam guard `/tmp/dhcp-dbg-telnet`.
 - [x] **ST-24** (`DEV-A1`) Bersihkan seluruh write blocking `> /dev/console` dan kebocoran plaintext PSK pada skrip runtime aktif (`init_security.sh`, `mtlk_linkstat_event.sh`, `umedia_kill_process.sh`, `dhcp.tcl`, `dhcp_timer.sh`, `del_wps_temp.sh`, `mtlk_wps_cmd.tcl`, `update_security.tcl`).
+- [x] **ST-25** *(Live HW Fix)* `rootfs-star/lib/wap610n_conf.sh`: hilangkan subshell `$(wap_trim_ws ...)` di dalam loop `while read` (mengubah lookup 1 key di 200 MHz ARMv4 dari **9.94s → 0.24s**, ~41x lebih cepat, menuntaskan stall CGI `router_ctl.cgi?action=state`).
+- [x] **ST-26** *(Live HW Fix)* `rootfs-star/bin/config_umount.sh` & `router_ctl.cgi`: naikkan retry `mount -o remount,ro` dari 1x → 5x (jeda 1s + `sync`) dan ganti baca POST `dd bs=1` → `head -c` (terverifikasi pada BusyBox 1.8.1 live).
 
 ---
 

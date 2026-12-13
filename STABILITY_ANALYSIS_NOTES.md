@@ -9,6 +9,29 @@ Tujuannya agar siapapun (pemilik perangkat atau kontributor berikutnya) yang mem
 
 ---
 
+## Log Verifikasi Live Hardware (2026-12-13 — Build `3805d675`)
+
+Pengujian langsung pada unit fisik **Cisco Linksys WAP610N** (STR9100 FA526 @ 200 MHz, 32 MB SDRAM, kernel `2.6.16-star #1 Sun Dec 13 12:27:31 UTC 2026`) via SSH jump `wap610n@ssh-j.com`:
+
+- **Baseline Kesehatan**: `MemTotal: 30,760 kB`, **`MemFree: 12,680–12,852 kB` (~12.8 MB bebas!)**, `load average: 0.00`, `webs` `VmRSS: 1,376 kB` (5 FD terbuka, 0 leak pasca poll), `br0`/`eth0`/`wlan0` 0 error & 0 dropped.
+- **Temuan Terverifikasi LULUS di Hardware Nyata**:
+  - `HW-K2` (parsial): `panic=10` sudah aktif di `/proc/cmdline`.
+  - `HW-K3` (boot PHY): `PHY 1, reg 3, PHY Identifier 2=0x8201` → `init RTL8201CP` mulus, 0 error RX/TX.
+  - `HW-R2`: `gunzip -c /dev/mtdblock4` exit `0` dan ukuran identik (`1,048,576 B`) dengan `/tmp/fs.img`.
+  - `HW-R3`: `find /mnt/jffs2 -path /mnt/jffs2/lost+found -prune -o \( -type f -o -type l \) -print` berfungsi penuh; `/tmp/.config_saved.hash` valid & `config_save.sh` sukses skip tulis NOR flash saat hash cocok.
+  - `HW-R6`: UART0 `/dev/ttyS0` `38400 8N1`, `-crtscts`, `clocal` aktif.
+  - `HW-R7`: BusyBox 1.8.1 `head -c` terkonfirmasi jalan (`exit 0`) → `router_ctl.cgi` sudah dialihkan dari `dd bs=1` ke `head -c`.
+  - `HW-W1`: Output aktual `mtlk.ko` (`iwconfig`: `Channel=1`; `iwlist scan`: `Channel:11`, `Signal level=-71 dBm`, `Extra:2.4 band`, `Extra:not WPS`/`Extra:WPS`; `iwpriv g_ConInfo`: `Not supported`; `mtdump constatus`: tabel valid) **100% cocok** dengan parser `apps/WebServer/wireless.c`.
+  - `HW-W2` & `HW-W3`: `wget /api/status.json` hanya **130 ms** (`0.13s`) dengan `VmRSS` tetap `1,376 kB`.
+- **2 Bug Live Hardware Ditemukan & Langsung Diperbaiki**:
+  1. **Stall 41x di `/lib/wap610n_conf.sh` (`ST-25`)**: `_lhs=$(wap_trim_ws "$_lhs")` di dalam loop `while read` memicu ~120 `fork()` per lookup di BusyBox 1.8.1 `ash`, memakan **9.94 detik per 1 key** pada CPU 200 MHz ARMv4 (sehingga `router_ctl.cgi?action=state` macet >60 detik). Diubah ke inline `_wap_trim_into` & `_wap_conf_get_file_into` tanpa subshell (**9.94s → 0.24s, 41x lebih cepat!**).
+  2. **Retry `remount,ro` di `config_umount.sh` (`ST-26`)**: Pada `20:15:15` terlihat `config_umount: remount ro failed; aborting flash write` saat ada pembaca lambat memegang `/mnt/jffs2`. Retry dinaikkan dari 1x → **5x** (jeda 1s + `sync`).
+- **Masih Menunggu Uji Fungsional Lanjutan di Hardware**:
+  - `HW-W5` (`P0-12`): Saat ini AP masih di mode Open (`NonProcSecurityMode = 1`, `hostapd` tidak ada di `/root/mtlk/etc/`) — perlu uji langsung mode **WPA2-PSK (AES)** di AP untuk memastikan apakah `ap_upper.bin` menanganinya sendiri atau butuh biner `hostapd`.
+  - `HW-K1` (stress `config_save.sh` saat idle), `HW-K3` (`eth0 down/up` berulang via UART), `HW-K4` (`iperf` 100 Mbps).
+
+---
+
 ## Ringkasan Indeks Temuan Belum Pasti (Perlu Live Hardware)
 
 | ID | Subsystem | Ringkasan Masalah | Risiko |

@@ -108,15 +108,17 @@ then
 		mv -f /tmp/sys.conf.tmp.$$ /tmp/sys.conf 2>/dev/null || rm -f /tmp/sys.conf.tmp.$$
 	fi
 
-	if ! mount -o remount,ro "$CONFIG_MNT" 2>/dev/null; then
-		sleep 1
-		sync
-		if ! mount -o remount,ro "$CONFIG_MNT" 2>/dev/null; then
+	RO_TRY=0
+	while ! mount -o remount,ro "$CONFIG_MNT" 2>/dev/null; do
+		RO_TRY=$((RO_TRY + 1))
+		if [ "$RO_TRY" -ge 5 ]; then
 			echo " ($$) Failed remounting $CONFIG_MNT read-only before flash save"
 			save_fail "config_umount: remount ro failed; aborting flash write"
 			exit 1
 		fi
-	fi
+		sleep 1
+		sync
+	done
 	REMOUNTED_RO=1
 	sync
 

@@ -1,36 +1,40 @@
 #!/bin/sh
 # Shared zero-fork configuration parser & CGI origin helper for Cisco WAP610N
-# Strictly POSIX / BusyBox 1.8.1 ash built-ins (no awk/sed/tr/grep forks).
+# Strictly POSIX / BusyBox 1.8.1 ash built-ins (NO subshell forks inside loops).
 
 _WAP_CR=$(printf '\r')
 _WAP_TAB=$(printf '\t')
 
-wap_trim_ws() {
-	_s="$1"
+# Internal zero-fork trim: trims $1 into $_WAP_T without spawning a subshell.
+_wap_trim_into() {
+	_WAP_T="$1"
 	while :; do
-		case "$_s" in
-			" "*|${_WAP_TAB}*) _s="${_s#[ ${_WAP_TAB}]}" ;;
+		case "$_WAP_T" in
+			" "*|${_WAP_TAB}*) _WAP_T="${_WAP_T#[ ${_WAP_TAB}]}" ;;
 			*) break ;;
 		esac
 	done
 	while :; do
-		case "$_s" in
-			*" "|*${_WAP_TAB}|*${_WAP_CR}) _s="${_s%[ ${_WAP_TAB}${_WAP_CR}]}" ;;
+		case "$_WAP_T" in
+			*" "|*${_WAP_TAB}|*${_WAP_CR}) _WAP_T="${_WAP_T%[ ${_WAP_TAB}${_WAP_CR}]}" ;;
 			*) break ;;
 		esac
 	done
-	printf '%s' "$_s"
 }
 
-# wap_conf_get_file <file> <key> [default] [preserve_spaces]
-# Prints last matching key's value (or default if missing/empty).
-wap_conf_get_file() {
+wap_trim_ws() {
+	_wap_trim_into "$1"
+	printf '%s' "$_WAP_T"
+}
+
+# Internal zero-fork lookup: sets _WAP_V and returns 0 if found, 1 otherwise.
+_wap_conf_get_file_into() {
 	_file="$1"
 	_key="$2"
 	_def="$3"
 	_pres="${4:-0}"
 	_found=0
-	_val=""
+	_WAP_V=""
 	if [ -r "$_file" ]; then
 		while IFS= read -r _line || [ -n "$_line" ]; do
 			case "$_line" in
@@ -38,25 +42,38 @@ wap_conf_get_file() {
 				*) continue ;;
 			esac
 			_lhs="${_line%%=*}"
-			_lhs=$(wap_trim_ws "$_lhs")
-			[ "$_lhs" = "$_key" ] || continue
+			case "$_lhs" in
+				*"$_key"*) ;;
+				*) continue ;;
+			esac
+			_wap_trim_into "$_lhs"
+			[ "$_WAP_T" = "$_key" ] || continue
 			_rhs="${_line#*=}"
 			_rhs="${_rhs%${_WAP_CR}}"
 			if [ "$_pres" = "1" ]; then
 				_rhs="${_rhs# }"
-				_val="$_rhs"
+				_WAP_V="$_rhs"
 			else
-				_val=$(wap_trim_ws "$_rhs")
+				_wap_trim_into "$_rhs"
+				_WAP_V="$_WAP_T"
 			fi
 			_found=1
 		done < "$_file"
 	fi
-	if [ "$_found" = "1" ] && { [ -n "$_val" ] || [ "$_pres" = "1" ]; }; then
-		printf '%s' "$_val"
+	if [ "$_found" = "1" ] && { [ -n "$_WAP_V" ] || [ "$_pres" = "1" ]; }; then
 		return 0
 	fi
-	printf '%s' "$_def"
+	_WAP_V="$_def"
 	return 1
+}
+
+# wap_conf_get_file <file> <key> [default] [preserve_spaces]
+# Prints last matching key's value (or default if missing/empty).
+wap_conf_get_file() {
+	_wap_conf_get_file_into "$1" "$2" "$3" "${4:-0}"
+	_rc=$?
+	printf '%s' "$_WAP_V"
+	return $_rc
 }
 
 # wap_conf_get_newest <filename> <key> [default]
@@ -77,9 +94,8 @@ wap_conf_get_newest() {
 	fi
 	for _cf in "$_f1" "$_f2" "/etc/$_fname" "/root/mtlk/etc/$_fname"; do
 		[ -r "$_cf" ] || continue
-		_out=$(wap_conf_get_file "$_cf" "$_key" "" "$_pres")
-		if [ $? -eq 0 ] && { [ -n "$_out" ] || [ "$_pres" = "1" ]; }; then
-			printf '%s' "$_out"
+		if _wap_conf_get_file_into "$_cf" "$_key" "" "$_pres" && { [ -n "$_WAP_V" ] || [ "$_pres" = "1" ]; }; then
+			printf '%s' "$_WAP_V"
 			return 0
 		fi
 	done
@@ -99,9 +115,8 @@ wap_sysconf_get() {
 	fi
 	for _cf in $_files; do
 		[ -r "$_cf" ] || continue
-		_out=$(wap_conf_get_file "$_cf" "$_key" "" 0)
-		if [ $? -eq 0 ] && [ -n "$_out" ]; then
-			printf '%s' "$_out"
+		if _wap_conf_get_file_into "$_cf" "$_key" "" 0 && [ -n "$_WAP_V" ]; then
+			printf '%s' "$_WAP_V"
 			return 0
 		fi
 	done
@@ -118,13 +133,14 @@ wap_admin_pass() {
 		_val=""
 		while IFS= read -r _line || [ -n "$_line" ]; do
 			case "$_line" in
-				*=*) ;;
+				*Password*=*) ;;
 				*) continue ;;
 			esac
-			_lhs=$(wap_trim_ws "${_line%%=*}")
-			case "$_lhs" in
+			_wap_trim_into "${_line%%=*}"
+			case "$_WAP_T" in
 				AdminPassword|\^AdminPassword|Password|\^Password)
-					_val=$(wap_trim_ws "${_line#*=}")
+					_wap_trim_into "${_line#*=}"
+					_val="$_WAP_T"
 					_found=1
 					;;
 			esac
