@@ -1,7 +1,7 @@
 # --------------------------------------------------------------------
 # Unified WAP610N Build System (1 Board: STR8132, 1 Product: WAP610N)
 # --------------------------------------------------------------------
-.PHONY: all image configure build kernel apps webs pack verify docker-image docker-shell mtlk-driver clean
+.PHONY: all image configure build kernel apps webs pack verify dev-check docker-image docker-shell mtlk-driver clean
 
 all: configure build
 
@@ -27,6 +27,9 @@ pack:
 
 verify:
 	./docker/verify-firmware.sh output/bootpImage
+
+dev-check:
+	./devscripts/dev-check.sh
 
 docker-image:
 	./docker/compile.sh WAP610N
