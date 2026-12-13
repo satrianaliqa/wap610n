@@ -1,5 +1,6 @@
 #!/bin/sh
 DIAG_LOG=/bin/diag_log.sh
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
 # Apply low-memory sysctl tunings
 if [ -f /etc/sysctl.conf ] && [ -x /sbin/sysctl ]; then
@@ -11,32 +12,8 @@ if [ -x /bin/router_apply.sh ]; then
 	/bin/router_apply.sh tz >/dev/null 2>&1 || true
 fi
 
-# Helper to read persisted sys.conf boolean flags (defaults to 1 if unset)
-get_sys_conf_val() {
-	key="$1"
-	def="$2"
-	val=""
-	for cf in /mnt/jffs2/sys.conf /root/mtlk/etc/sys.conf; do
-		if [ -f "$cf" ]; then
-			val=$(awk -F= -v k="$key" '{
-				lhs=$1; gsub(/^[ \t]+|[ \t]+$/, "", lhs);
-				if (lhs == k) {
-					rhs=$2; gsub(/^[ \t]+|[ \t\r]+$/, "", rhs);
-					print rhs;
-				}
-			}' "$cf" 2>/dev/null | tail -n 1)
-			[ -n "$val" ] && break
-		fi
-	done
-	if [ -n "$val" ]; then
-		echo "$val"
-	else
-		echo "$def"
-	fi
-}
-
-TELNET_EN=$(get_sys_conf_val Telnet_Enabled 1)
-SSH_EN=$(get_sys_conf_val SSH_Enabled 1)
+TELNET_EN=$(wap_sysconf_get Telnet_Enabled 1)
+SSH_EN=$(wap_sysconf_get SSH_Enabled 1)
 
 # 1. Start Telnet daemon with root shell FIRST (Port 23) if enabled
 if [ "$TELNET_EN" != "0" ] && ! pidof telnetd >/dev/null 2>&1; then
@@ -91,12 +68,7 @@ if [ -x /usr/sbin/dropbear ] && [ -d /tmp ]; then
 					/bin/config_save.sh >/dev/null 2>&1 || true
 				) </dev/null >/dev/null 2>&1 &
 			fi
-			SSHJ_EN=""
-			for conf in /mnt/jffs2/sys.conf /tmp/sys.conf; do
-				if [ -f "$conf" ] && [ -z "$SSHJ_EN" ]; then
-					SSHJ_EN=$(sed -n 's/^[[:space:]]*SSHJ_Enabled[[:space:]]*=[[:space:]]*\([01]\).*/\1/p' "$conf" 2>/dev/null | tail -n 1)
-				fi
-			done
+			SSHJ_EN=$(wap_sysconf_get SSHJ_Enabled 0)
 			if [ "$SSHJ_EN" = "1" ] && [ -x /bin/sshj_tunnel.sh ]; then
 				$DIAG_LOG "early boot: scheduling ssh-j.com reverse tunnel" 2>/dev/null || true
 				(

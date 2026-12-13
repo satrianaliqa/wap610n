@@ -492,7 +492,13 @@ ln -sf busybox "${ROOTFS_DIR}/bin/sh" 2>/dev/null || true
 rm -f "${ROOTFS_DIR}"/lib/*.a "${ROOTFS_DIR}"/usr/lib/*.a 2>/dev/null || true
 
 # Record build UTC timestamp for offline clock fallback (BusyBox date -u format)
-date -u +"%m%d%H%M%Y.%S" > "${ROOTFS_DIR}/etc/build_time_utc" 2>/dev/null || true
+if [ -n "${SOURCE_DATE_EPOCH:-}" ] && [ "${SOURCE_DATE_EPOCH}" -gt 0 ] 2>/dev/null; then
+	date -u -d "@${SOURCE_DATE_EPOCH}" +"%m%d%H%M%Y.%S" > "${ROOTFS_DIR}/etc/build_time_utc" 2>/dev/null || \
+		date -u +"%m%d%H%M%Y.%S" > "${ROOTFS_DIR}/etc/build_time_utc" 2>/dev/null || true
+	find "${ROOTFS_DIR}" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} + 2>/dev/null || true
+else
+	date -u +"%m%d%H%M%Y.%S" > "${ROOTFS_DIR}/etc/build_time_utc" 2>/dev/null || true
+fi
 chmod 644 "${ROOTFS_DIR}/etc/build_time_utc" 2>/dev/null || true
 
 # Dynamically size ext2 ramdisk using 1 KB block sum (avoid 4 KB host FS overestimation)

@@ -13,10 +13,10 @@ Comprehensive tracking checklist synchronized with `testing` (`origin/testing`),
 | Phase | Scope | Done | Total | Status |
 |---|---|---:|---:|---|
 | **Phase 0** | Critical Bugfixes, Regressions & Security Hardening | 11 | 12 | Done in Code (Pending HW Gate P0-12) |
-| **Phase 1** | RAM/Flash Quick Wins & Build Hygiene | 6 | 8 | In Progress (P1-07 Deferred) |
-| **Phase 2** | Runtime Modernization & Deep Optimization | 3 | 6 | In Progress (P2-02/03/04 Done, P2-05 Partial) |
+| **Phase 1** | RAM/Flash Quick Wins & Build Hygiene | 7 | 8 | Done (P1-07 Deferred) |
+| **Phase 2** | Runtime Modernization & Deep Optimization | 4 | 6 | In Progress (P2-01..04 Done, P2-05 Partial) |
 | **Phase 3** | Long-Term Post-GoAhead Architecture | 2 | 2 | Done on `testing` (`index.html` SPA + `wireless.c`/`wps.c` C89) |
-| **Total** | | **22** | **28** | |
+| **Total** | | **24** | **28** | |
 
 ---
 
@@ -39,7 +39,7 @@ Comprehensive tracking checklist synchronized with `testing` (`origin/testing`),
 
 ## Phase 1 — Quick Wins RAM/Flash & Build Hygiene
 
-- [ ] **P1-01** Consolidate remaining shell `sys.conf` parsers into shared `/lib/wap610n_conf.sh` (C side `websPreserveCustomSysConf` already unified on `testing`).
+- [x] **P1-01** Consolidate shell `sys.conf` / config parsers and CGI Same-Origin check into shared zero-fork `/lib/wap610n_conf.sh` (eliminates BusyBox 1.8.1 `sed` `https\?://` 403 POST bug and 60+ `awk`/`sed` forks per request; C side `websPreserveCustomSysConf` already unified on `testing`).
 - [x] **P1-02** Fix `RD_BLOCKS` calculation in `devscripts/net-ver-mkrootfs.sh` from 4 KB `du -sk` to 1 KB block sum (~750 KB–1 MB SDRAM saved).
 - [x] **P1-03** Deduplicate 63 identical `ProgModel_*.bin` files during staging via relative symlinks (585 KB SDRAM saved).
 - [x] **P1-04** Remove verified dead files from `rootfs-star/` & webroot (`lsof`, `libz.so*`, `libproc`+`vmstat`, `libnsl`, `librt`, `mtlkutils.js`, `mtlkcommon.js`, `mtlk_wps_cmd_umedia.tcl`, leaked `LICENSE`/`README.md`; **keeping `bin/tc` and `8021q.ko` + `vconfig`** for QoS/VLAN).
@@ -52,7 +52,7 @@ Comprehensive tracking checklist synchronized with `testing` (`origin/testing`),
 
 ## Phase 2 — Modernisasi Runtime & Optimasi Mendalam
 
-- [ ] **P2-01** Eliminate redundant `rootfs-star -> rootfs` copies, unify `.github/workflows/compile.yml` with `docker/compile.sh`, and support `SOURCE_DATE_EPOCH`.
+- [x] **P2-01** Unify `.github/workflows/compile.yml` and `docker/compile.sh` via shared `docker/container-build.sh`, support `SOURCE_DATE_EPOCH` reproducible ramdisk timestamps, and eliminate 156+ boot/runtime forks in `mtlk_init_wls.sh`/`mtlk_carrier_detect.sh` + `--gc-sections` on `webs`.
 - [x] **P2-02** Extended `timesync.sh` retry schedule + `--once` lockdir and `dhcp.tcl` `bound`/`renew` trigger.
 - [x] **P2-03** Trim unused BusyBox 1.8.1 applets, remove dead `swapoff` in `inittab`, and enable `CONFIG_FEATURE_PREFER_APPLETS` + `CONFIG_MONOTONIC_SYSCALL` + `CONFIG_NSLOOKUP`.
 - [x] **P2-04** Rebuild OpenSSL 0.9.8a (`-Os -march=armv4 -msoft-float`, verified `no-*` algos), Expat (`-Os`), and ABI-safe `kernel/.config` (`CONFIG_CC_OPTIMIZE_FOR_SIZE=y`, `noop` scheduler, prune unused net/fs bloat) + 32 MB `sysctl.conf` & runtime fork/poll relief (`mtlk_init_start.sh`, `wpsCleanTempClock.sh`, `mtlk_stp.sh`, `sysmon`).

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Unified Idempotent Runtime & Boot Configuration Applier for WAP610N
 set -f
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
 JFFS="/mnt/jffs2"
 MOD_8021Q="/lib/modules/2.6.16-star/net/8021q.ko"
@@ -57,10 +58,7 @@ apply_tz() {
 }
 
 apply_led() {
-    night="0"
-    if [ -f "$JFFS/led.conf" ]; then
-        night=$(sed -n 's/^NIGHT_MODE=\([01]\).*/\1/p' "$JFFS/led.conf" 2>/dev/null | tail -n 1)
-    fi
+    night=$(wap_conf_get_file "$JFFS/led.conf" NIGHT_MODE 0)
     if [ "$night" = "1" ]; then
         echo 0 > /dev/led0 2>/dev/null || true
         echo 0 > /dev/gpio0 2>/dev/null || true
@@ -199,8 +197,7 @@ apply_qos() {
 
 apply_ddns() {
     stop_pidfile /tmp/ddns_updater.pid
-    en=""
-    [ -f "$JFFS/ddns.conf" ] && en=$(sed -n 's/^ENABLED=\([01]\).*/\1/p' "$JFFS/ddns.conf" 2>/dev/null | tail -n 1)
+    en=$(wap_conf_get_file "$JFFS/ddns.conf" ENABLED 0)
     if [ "$en" = "1" ] && [ -x /bin/ddns_updater.sh ]; then
         /bin/ddns_updater.sh </dev/null >/dev/null 2>&1 &
     fi
@@ -208,8 +205,7 @@ apply_ddns() {
 
 apply_watchdog() {
     stop_pidfile /tmp/net_watchdog.pid
-    en=""
-    [ -f "$JFFS/watchdog.conf" ] && en=$(sed -n 's/^ENABLED=\([01]\).*/\1/p' "$JFFS/watchdog.conf" 2>/dev/null | tail -n 1)
+    en=$(wap_conf_get_file "$JFFS/watchdog.conf" ENABLED 0)
     if [ "$en" = "1" ] && [ -x /bin/net_watchdog.sh ]; then
         /bin/net_watchdog.sh </dev/null >/dev/null 2>&1 &
     fi
@@ -217,10 +213,8 @@ apply_watchdog() {
 
 apply_dhcp() {
     killall udhcpd 2>/dev/null || true
-    sysf="$JFFS/sys.conf"
-    [ -f /tmp/sys.conf ] && { [ ! -f "$sysf" ] || [ /tmp/sys.conf -nt "$sysf" ]; } && sysf="/tmp/sys.conf"
-    ip_cfg=$(awk -F '=' '/^[ \t]*ip_config_method[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
-    dhcp_en=$(awk -F '=' '/^[ \t]*DHCPDEnabled[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
+    ip_cfg=$(wap_sysconf_get ip_config_method "" newest)
+    dhcp_en=$(wap_sysconf_get DHCPDEnabled "" newest)
     if [ "$dhcp_en" = "1" ] && [ "$ip_cfg" != "0" ]; then
         if ( cd /root/mtlk/etc && ./mtlk_init_dhcpd.sh ) >/dev/null 2>&1; then
             nice -n 18 udhcpd /tmp/udhcpd.conf </dev/null >/dev/null 2>&1 &
@@ -316,20 +310,18 @@ apply_router() {
         brctl addif br0 eth0 2>/dev/null || true
         brctl addif br0 wlan0 2>/dev/null || true
         apply_firewall
-        sysf="$JFFS/sys.conf"
-        [ -f /tmp/sys.conf ] && { [ ! -f "$sysf" ] || [ /tmp/sys.conf -nt "$sysf" ]; } && sysf="/tmp/sys.conf"
-        ip_cfg=$(awk -F '=' '/^[ \t]*ip_config_method[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
+        ip_cfg=$(wap_sysconf_get ip_config_method "" newest)
         if [ "$ip_cfg" = "0" ]; then
             killall udhcpd 2>/dev/null || true
             if ! pidof udhcpc >/dev/null 2>&1 && [ -x /etc/udhcpc/dhcp.tcl ]; then
                 /etc/udhcpc/dhcp.tcl startup </dev/null >/dev/null 2>&1 &
             fi
         else
-            br_ip=$(awk -F '=' '/^[ \t]*ip_lan[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
-            br_mask=$(awk -F '=' '/^[ \t]*subnet_lan[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
-            br_gw=$(awk -F '=' '/^[ \t]*default_gw[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
-            br_d1=$(awk -F '=' '/^[ \t]*DHCPDDNS1[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
-            br_d2=$(awk -F '=' '/^[ \t]*DHCPDDNS2[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
+            br_ip=$(wap_sysconf_get ip_lan "" newest)
+            br_mask=$(wap_sysconf_get subnet_lan "" newest)
+            br_gw=$(wap_sysconf_get default_gw "" newest)
+            br_d1=$(wap_sysconf_get DHCPDDNS1 "" newest)
+            br_d2=$(wap_sysconf_get DHCPDDNS2 "" newest)
             [ -n "$br_ip" ] && [ -n "$br_mask" ] && is_ipv4 "$br_ip" && is_ipv4 "$br_mask" && ifconfig br0 "$br_ip" netmask "$br_mask" up 2>/dev/null || true
             while route del default >/dev/null 2>&1; do :; done
             if [ -n "$br_gw" ] && [ "$br_gw" != "0.0.0.0" ] && [ "$br_gw" != "$br_ip" ] && is_ipv4 "$br_gw"; then
@@ -357,14 +349,9 @@ apply_router() {
     ifconfig "$lan_port" 0.0.0.0 up 2>/dev/null || true
     brctl addif br0 "$lan_port" 2>/dev/null || true
 
-    sysf="$JFFS/sys.conf"
-    [ -f /tmp/sys.conf ] && { [ ! -f "$sysf" ] || [ /tmp/sys.conf -nt "$sysf" ]; } && sysf="/tmp/sys.conf"
-    lan_ip=$(awk -F '=' '/^[ \t]*ip_lan[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
-    lan_mask=$(awk -F '=' '/^[ \t]*subnet_lan[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
-    host_name=$(awk -F '=' '/^[ \t]*HostName[ \t]*=/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' "$sysf" 2>/dev/null | tail -n 1)
-    [ -z "$lan_ip" ] && lan_ip="192.168.1.1"
-    [ -z "$lan_mask" ] && lan_mask="255.255.255.0"
-    [ -z "$host_name" ] && host_name="WAP610N"
+    lan_ip=$(wap_sysconf_get ip_lan 192.168.1.1 newest)
+    lan_mask=$(wap_sysconf_get subnet_lan 255.255.255.0 newest)
+    host_name=$(wap_sysconf_get HostName WAP610N newest)
     ifconfig br0 "$lan_ip" netmask "$lan_mask" up 2>/dev/null || true
 
     # Enable IPv4 forwarding and cap conntrack budget for 32 MB RAM

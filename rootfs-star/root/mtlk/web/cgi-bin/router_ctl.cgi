@@ -3,14 +3,10 @@
 
 JFFS="/mnt/jffs2"
 set -f
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
 # Retrieve admin password from system configuration (/mnt/jffs2 first)
-ADMIN_PASS=""
-for conf in "$JFFS/sys.conf" /tmp/sys.conf /etc/sys.conf /root/mtlk/etc/sys.conf; do
-    if [ -f "$conf" ] && [ -z "$ADMIN_PASS" ]; then
-        ADMIN_PASS=$(awk '/^\^?(Admin)?Password[ \t]*=/ {idx = index($0, "="); val = substr($0, idx + 1); sub(/^[ \t]+/, "", val); sub(/[ \t\r]+$/, "", val); print val}' "$conf" 2>/dev/null | tail -n 1)
-    fi
-done
+ADMIN_PASS=$(wap_admin_pass)
 
 # Authenticate request fail-closed
 if [ -n "$HTTP_AUTHORIZATION" ]; then
@@ -30,18 +26,12 @@ elif [ -z "$REMOTE_USER" ] && { [ -z "$SERVER_SOFTWARE" ] || [ -z "$GATEWAY_INTE
 fi
 
 # CSRF / Same-Origin check on state-changing POST requests
-if [ "$REQUEST_METHOD" = "POST" ] && [ -n "$HTTP_HOST" ]; then
-    SRC_ORIGIN="${HTTP_ORIGIN:-$HTTP_REFERER}"
-    if [ -n "$SRC_ORIGIN" ]; then
-        SRC_HOST=$(printf '%s' "$SRC_ORIGIN" | sed -e 's#^https\?://##' -e 's#/.*$##')
-        if [ -n "$SRC_HOST" ] && [ "$SRC_HOST" != "$HTTP_HOST" ]; then
-            echo "Status: 403 Forbidden"
-            echo "Content-Type: application/json"
-            echo ""
-            echo '{"status":"error","message":"Forbidden: Cross-origin request rejected"}'
-            exit 0
-        fi
-    fi
+if ! wap_cgi_check_origin; then
+    echo "Status: 403 Forbidden"
+    echo "Content-Type: application/json"
+    echo ""
+    echo '{"status":"error","message":"Forbidden: Cross-origin request rejected"}'
+    exit 0
 fi
 
 json_header() {
@@ -178,52 +168,11 @@ is_pidfile_alive() {
 }
 
 get_conf() {
-    file_name="$1"
-    key="$2"
-    def="$3"
-    f1="$JFFS/$file_name"
-    f2="/tmp/$file_name"
-    if [ -f "$f2" ] && { [ ! -f "$f1" ] || [ "$f2" -nt "$f1" ]; }; then
-        f1="/tmp/$file_name"
-        f2="$JFFS/$file_name"
-    fi
-    for f in "$f1" "$f2"; do
-        if [ -f "$f" ]; then
-            val=$(awk -v k="$key" '
-                $0 ~ "^[ \t]*" k "[ \t]*=" {
-                    idx = index($0, "=")
-                    v = substr($0, idx + 1)
-                    sub(/^[ ]?/, "", v)
-                    if (k != "NonProc_ESSID" && k != "Wildcard_ESSID" && k != "NonProc_WPA_Personal_PSK") {
-                        sub(/^[ \t]+/, "", v)
-                        sub(/[ \t\r]+$/, "", v)
-                    } else {
-                        sub(/\r$/, "", v)
-                    }
-                    print v
-                }
-            ' "$f" 2>/dev/null | tail -n 1)
-            if [ -n "$val" ]; then
-                printf '%s' "$val"
-                return 0
-            fi
-        fi
-    done
-    printf '%s' "$def"
+    wap_conf_get_newest "$1" "$2" "$3"
 }
 
 get_kv_file() {
-    f="$1"
-    k="$2"
-    def="$3"
-    if [ -f "$f" ]; then
-        val=$(awk -F '=' -v key="$k" '$1 == key { sub(/^[^=]*=/, ""); gsub(/\r/, ""); print; }' "$f" 2>/dev/null | tail -n 1)
-        if [ -n "$val" ]; then
-            printf '%s' "$val"
-            return 0
-        fi
-    fi
-    printf '%s' "$def"
+    wap_conf_get_file "$1" "$2" "$3"
 }
 
 ensure_jffs_conf() {

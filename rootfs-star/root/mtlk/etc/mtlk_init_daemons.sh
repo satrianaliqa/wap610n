@@ -1,5 +1,6 @@
 #!/bin/sh
 DIAG_LOG=/bin/diag_log.sh
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
 if [ "$WPS_PB" = "1" ]
 then
@@ -20,13 +21,7 @@ then
 	nice -n 15 ./mtlk_ledman.sh &
 fi
 
-UPNP_ENABLED=""
-for conf in /mnt/jffs2/sys.conf /tmp/sys.conf; do
-	if [ -f "$conf" ] && [ -z "$UPNP_ENABLED" ]; then
-		UPNP_ENABLED=$(sed -n 's/^[[:space:]]*UPnP_Enabled[[:space:]]*=[[:space:]]*\([01]\).*/\1/p' "$conf" 2>/dev/null | tail -n 1)
-	fi
-done
-[ -z "$UPNP_ENABLED" ] && UPNP_ENABLED=0
+UPNP_ENABLED=$(wap_sysconf_get UPnP_Enabled 0)
 
 # Start the UPnP daemon once br0 interface is up and available (if enabled)
 if [ "$UPNP_ENABLED" != "0" ]; then
@@ -51,17 +46,12 @@ if [ "$UPNP_ENABLED" != "0" ]; then
 fi
 
 # Start the DHCP Client / Server (Telnet/Dropbear are owned by /etc/mtlk_init_start.sh)
-DHCPD_ENABLED=`awk -F "=" '/^DHCPDEnabled/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf 2>/dev/null | tail -n 1`
-IP_CONFIG_METHOD=`awk -F "=" '/^ip_config_method/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf 2>/dev/null | tail -n 1`
+DHCPD_ENABLED=$(wap_conf_get_file /tmp/sys.conf DHCPDEnabled "")
+IP_CONFIG_METHOD=$(wap_conf_get_file /tmp/sys.conf ip_config_method "")
 if [ -z "$NETWORK_TYPE" ]; then
-	NETWORK_TYPE=`awk -F "=" '/^network_type/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/wlan0.conf 2>/dev/null | tail -n 1`
-	[ -z "$NETWORK_TYPE" ] && NETWORK_TYPE=2
+	NETWORK_TYPE=$(wap_conf_get_file /tmp/wlan0.conf network_type 2)
 fi
-ROUTER_MODE="bridge"
-if [ -f /mnt/jffs2/router.conf ]; then
-	rm_val=$(awk -F '=' '$1=="ROUTER_MODE"{gsub(/[ \t\r]/,"",$2);print $2}' /mnt/jffs2/router.conf 2>/dev/null | tail -n 1)
-	[ -n "$rm_val" ] && ROUTER_MODE="$rm_val"
-fi
+ROUTER_MODE=$(wap_conf_get_file /mnt/jffs2/router.conf ROUTER_MODE bridge)
 
 if [ "$IP_CONFIG_METHOD" = "0" ] && [ "$ROUTER_MODE" = "bridge" ]; then
 	# DHCP Client Mode: Obtain dynamic IP from upstream router
@@ -94,11 +84,7 @@ fi
 ./mtlk_pbc_reboot.sh &
 
 # Turn on loop-breaking features in the STA. 
-LOOP_BREAKING_ENABLED=`awk -F "=" '/^LoopBreakingEnabled/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf 2>/dev/null | tail -n 1`
-if [ -z "$LOOP_BREAKING_ENABLED" ]
-then
-	LOOP_BREAKING_ENABLED=0
-fi
+LOOP_BREAKING_ENABLED=$(wap_conf_get_file /tmp/sys.conf LoopBreakingEnabled 0)
 if [ "$LOOP_BREAKING_ENABLED" = "1" ] && [ "$NETWORK_TYPE" = "0" ]
 then
 	echo "Turn on the STP-like loop breaking feature"

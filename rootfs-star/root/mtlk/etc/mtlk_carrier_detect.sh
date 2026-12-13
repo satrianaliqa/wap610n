@@ -26,9 +26,9 @@ fi
 while [ 1 ]
 do
 	if [ -e /proc/str9100 ]; then
-		REG_DEBUG=`echo "dump 0x70000008" >> /proc/str9100/reg_debug; cat /proc/str9100/reg_debug | awk '/content/ {print $5}'`
+		REG_DEBUG=`echo "dump 0x70000008" >> /proc/str9100/reg_debug; awk '/content/ {print $5}' /proc/str9100/reg_debug`
 	elif [ -e /proc/str8131 ]; then
-		REG_DEBUG=`echo "dump 0x70000004" >> /proc/str8131/reg_debug; cat /proc/str8131/reg_debug | awk '/content/ {print $5}'`
+		REG_DEBUG=`echo "dump 0x70000004" >> /proc/str8131/reg_debug; awk '/content/ {print $5}' /proc/str8131/reg_debug`
 	fi
 	
 	if [ ! "$REG_DEBUG" = "" ]; then
@@ -45,9 +45,9 @@ PORT_STATUS_PREVIOUS=$(($REG_DEBUG & 1))
 while [ 1 ]
 do
 	if [ -e /proc/str9100 ]; then
-		REG_DEBUG=`echo "dump 0x70000008" >> /proc/str9100/reg_debug; cat /proc/str9100/reg_debug | awk '/content/ {print $5}'`
+		REG_DEBUG=`echo "dump 0x70000008" >> /proc/str9100/reg_debug; awk '/content/ {print $5}' /proc/str9100/reg_debug`
 	elif [ -e /proc/str8131 ]; then
-		REG_DEBUG=`echo "dump 0x70000004" >> /proc/str8131/reg_debug; cat /proc/str8131/reg_debug | awk '/content/ {print $5}'`
+		REG_DEBUG=`echo "dump 0x70000004" >> /proc/str8131/reg_debug; awk '/content/ {print $5}' /proc/str8131/reg_debug`
 	fi
 	
 	if [ ! "$REG_DEBUG" = "" ]; then
@@ -63,7 +63,7 @@ do
 			ETH0_STATUS=`brctl showstp br0 | grep "port id" | grep 8001 | awk '{print $5}'`
 			if [ "$ETH0_STATUS" = "blocking" ]; then
 				# Bring br0 down and up - because carrier detect was lost
-				echo "Carrier detect down" - resetting bridge > /dev/console
+				echo "Carrier detect down - resetting bridge"
 				ifconfig br0 down
 
 				sleep 3

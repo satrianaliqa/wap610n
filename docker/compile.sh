@@ -51,7 +51,7 @@ BUILD_GIT_SHA="${BUILD_GIT_SHA:-$(git -C "$ROOT_DIR" rev-parse --short=7 HEAD 2>
 BUILD_GIT_BRANCH="${BUILD_GIT_BRANCH:-$(git -C "$ROOT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo local)}"
 
 EXTRA_ENV_ARGS=(-e "BUILD_GIT_SHA=${BUILD_GIT_SHA}" -e "BUILD_GIT_BRANCH=${BUILD_GIT_BRANCH}" -e "GITHUB_RUN_NUMBER=${GITHUB_RUN_NUMBER:-}")
-for ev in FIRMWARE_VERSION MAJOR MINOR PATCH BUILD; do
+for ev in FIRMWARE_VERSION MAJOR MINOR PATCH BUILD SOURCE_DATE_EPOCH; do
     if [ -n "${!ev:-}" ]; then
         EXTRA_ENV_ARGS+=(-e "${ev}=${!ev}")
     fi
@@ -74,33 +74,7 @@ sudo $CONTAINER_CMD run --rm \
     "${EXTRA_ENV_ARGS[@]}" \
     -v "$ROOT_DIR:/workspace:z" \
     -w /workspace \
-    wap610n-builder /bin/bash -c '
-        set -e
-        export PATH="/workspace/tools/arm-uclibc-3.4.6/bin:$PATH"
-        mkdir -p /workspace/output
-
-        echo "--> Step 1: Preparing clean staging rootfs from rootfs-star..."
-        [ -f /workspace/vendor/mtlk/driver/mtlk.ko ] || { echo "ERROR: vendor/mtlk/driver/mtlk.ko not found"; exit 1; }
-        [ -d /workspace/rootfs-star ] || { echo "ERROR: rootfs-star not found"; exit 1; }
-
-        rm -rf rootfs
-        cp -a rootfs-star rootfs
-
-        ln -sf bin/busybox rootfs/init 2>/dev/null || true
-        ln -sf ../bin/busybox rootfs/sbin/init 2>/dev/null || true
-        ln -sf bin/busybox rootfs/linuxrc 2>/dev/null || true
-        ln -sf busybox rootfs/bin/sh 2>/dev/null || true
-
-        echo "--> Step 2: Configuring board target star-6.7.2-mtlk-U-Media-vela..."
-        ./make_nv.sh reconf star-6.7.2-mtlk-U-Media-vela
-
-        echo "--> Step 3: Compiling Kernel, Applications, and building Firmware..."
-        ./make_nv.sh build vendor/mtlk "$TARGET_NAME"
-
-        echo "--> Fixing permissions for workspace output..."
-        chown -R $CURRENT_UID:$CURRENT_GID /workspace/output 2>/dev/null || true
-        chown -R $CURRENT_UID:$CURRENT_GID /workspace/images 2>/dev/null || true
-    '
+    wap610n-builder /workspace/docker/container-build.sh
 
 echo ""
 echo "Firmware artifacts generated:"

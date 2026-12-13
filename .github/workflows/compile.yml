@@ -50,6 +50,7 @@ jobs:
           TARGET="${{ github.event.inputs.target || 'WAP610N' }}"
           BUILD_GIT_SHA="${GITHUB_SHA:0:7}"
           BUILD_GIT_BRANCH="${GITHUB_REF_NAME:-main}"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct 2>/dev/null || date +%s)"
           echo "Building target: $TARGET (version from config/WAP610N_VERSION, git=${BUILD_GIT_BRANCH}@${BUILD_GIT_SHA})"
           mkdir -p output/
 
@@ -57,41 +58,13 @@ jobs:
             --privileged \
             -v ${{ github.workspace }}:/workspace \
             -w /workspace \
-            -e TARGET="$TARGET" \
+            -e TARGET_NAME="$TARGET" \
             -e BUILD_GIT_SHA="$BUILD_GIT_SHA" \
             -e BUILD_GIT_BRANCH="$BUILD_GIT_BRANCH" \
             -e GITHUB_RUN_NUMBER="${{ github.run_number }}" \
             -e BUILD="${{ github.run_number }}" \
-            wap610n-builder /bin/bash -c '
-              set -e
-              export PATH="/workspace/tools/arm-uclibc-3.4.6/bin:$PATH"
-              echo "--> Step 1: Preparing clean staging rootfs from rootfs-star..."
-              [ -f /workspace/vendor/mtlk/driver/mtlk.ko ] || { echo "❌ ERROR: vendor/mtlk/driver/mtlk.ko not found"; exit 1; }
-              [ -d /workspace/rootfs-star ] || { echo "❌ ERROR: rootfs-star not found"; exit 1; }
-
-              rm -rf rootfs
-              cp -a rootfs-star rootfs
-              ln -sf bin/busybox rootfs/init 2>/dev/null || true
-              ln -sf ../bin/busybox rootfs/sbin/init 2>/dev/null || true
-              ln -sf bin/busybox rootfs/linuxrc 2>/dev/null || true
-              ln -sf busybox rootfs/bin/sh 2>/dev/null || true
-
-              gcc -O2 kernel/linux-2.6.16-star/arch/arm/boot/bootp/mkcsum.c -lz -o kernel/linux-2.6.16-star/arch/arm/boot/bootp/mkcsum
-              chmod +x kernel/linux-2.6.16-star/arch/arm/boot/bootp/mkcsum
-
-              which arm-linux-gcc || { echo "❌ ERROR: arm-linux-gcc not in PATH"; exit 1; }
-              which arm-linux-uclibc-gcc || { echo "❌ ERROR: arm-linux-uclibc-gcc not in PATH"; exit 1; }
-
-              echo "--> Step 2: Configuring board target star-6.7.2-mtlk-U-Media-vela..."
-              ./make_nv.sh reconf star-6.7.2-mtlk-U-Media-vela || { echo "❌ ERROR: make_nv.sh reconf failed"; exit 1; }
-
-              echo "--> Step 3: Compiling Kernel, Apps, and RootFS ($TARGET)..."
-              ./make_nv.sh build vendor/mtlk "$TARGET" || { echo "❌ ERROR: make_nv.sh build failed"; exit 1; }
-
-              chmod -R u+rwX,go+rX output/ 2>/dev/null || true
-              chmod -R u+rwX,go+rX images/ 2>/dev/null || true
-              ls -lh output/
-            '
+            -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+            wap610n-builder /workspace/docker/container-build.sh
 
       - name: Audit & Verify Firmware Integrity
         run: |

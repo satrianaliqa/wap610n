@@ -71,12 +71,7 @@ create_links_in_tmp ()
     ln -sf $DRIVER_PATH/mtlk.ko   /tmp/mtlk.ko
     ln -sf $WEB_PATH/web_config.tcl   /tmp/web_config.tcl
 	ln -sf $CONFIGS_PATH/wpa_supplicant0.conf   /tmp/config.conf
-	cd $IMAGES_PATH
-	for progmodel in `ls ProgModel*`;
-	do
-		ln -sf  $IMAGES_PATH/$progmodel  /tmp/$progmodel;
-	done
-	cd -
+	ln -sf "$IMAGES_PATH"/ProgModel* /tmp/ 2>/dev/null || true
 	echo END CREATE LINKS IN TMP
 }
 
@@ -111,27 +106,17 @@ insmod_driver ()
 	fi
 
 	# verify that insmod was successful
-	INSMOD_SUCCEEDED=`ifconfig -a | grep wlan | wc -l`
-	if [ $INSMOD_SUCCEEDED = 0 ]
-	then
-		count=0
-		INSMOD_SUCCEEDED=`ifconfig -a | grep wlan | wc -l`
-		while [ $INSMOD_SUCCEEDED = 0 ]
-		do
-			count=`expr $count + 1`
-			if [ $count != 10 ]
-			then
-				sleep 1
-				INSMOD_SUCCEEDED=`ifconfig -a | grep wlan | wc -l`
-			else
-				echo "insmod of the driver failed - no reason to continue with wls init" > /dev/console
-				$DIAG_LOG "wireless init: Metalink driver failed to create wlan interface" 2>/dev/null || true
-				echo Wireless driver insmod failed. > /tmp/init_failed
-				break
-			fi
-		done
-		echo count=$count
-	fi
+	count=0
+	while [ ! -d /sys/class/net/wlan0 ] && ! ifconfig wlan0 >/dev/null 2>&1; do
+		count=$((count + 1))
+		if [ "$count" -ge 10 ]; then
+			$DIAG_LOG "wireless init: Metalink driver failed to create wlan interface" 2>/dev/null || true
+			echo Wireless driver insmod failed. > /tmp/init_failed
+			break
+		fi
+		sleep 1
+	done
+	[ "$count" -gt 0 ] && echo "count=$count"
 
 	cd -
 	echo END INSMOD DRIVER

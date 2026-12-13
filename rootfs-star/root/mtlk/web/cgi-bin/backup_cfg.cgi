@@ -1,13 +1,9 @@
 #!/bin/sh
 # Full ConfigFS (/mnt/jffs2) tar.gz Exporter for Cisco WAP610N
 set -f
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
-ADMIN_PASS=""
-for conf in /mnt/jffs2/sys.conf /tmp/sys.conf /etc/sys.conf /root/mtlk/etc/sys.conf; do
-    if [ -f "$conf" ] && [ -z "$ADMIN_PASS" ]; then
-        ADMIN_PASS=$(awk '/^\^?(Admin)?Password[ \t]*=/ {idx = index($0, "="); val = substr($0, idx + 1); sub(/^[ \t]+/, "", val); sub(/[ \t\r]+$/, "", val); print val}' "$conf" 2>/dev/null | tail -n 1)
-    fi
-done
+ADMIN_PASS=$(wap_admin_pass)
 
 if [ -n "$HTTP_AUTHORIZATION" ]; then
     AUTH_IN=$(printf '%s' "$HTTP_AUTHORIZATION" | sed 's/^[Bb]asic //')

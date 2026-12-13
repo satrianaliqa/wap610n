@@ -1,14 +1,10 @@
 #!/bin/sh
 # Real-time Remote Access (SSH / Telnet / SSH-J Tunnel) Manager for Cisco WAP610N Web GUI
 set -f
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
 # Retrieve admin password from system configuration (/mnt/jffs2 first)
-ADMIN_PASS=""
-for conf in /mnt/jffs2/sys.conf /tmp/sys.conf /etc/sys.conf /root/mtlk/etc/sys.conf; do
-    if [ -f "$conf" ] && [ -z "$ADMIN_PASS" ]; then
-        ADMIN_PASS=$(awk '/^\^?(Admin)?Password[ \t]*=/ {idx = index($0, "="); val = substr($0, idx + 1); sub(/^[ \t]+/, "", val); sub(/[ \t\r]+$/, "", val); print val}' "$conf" 2>/dev/null | tail -n 1)
-    fi
-done
+ADMIN_PASS=$(wap_admin_pass)
 
 # Authenticate request fail-closed:
 # 1. If HTTP_AUTHORIZATION is present, verify Base64 credentials using BusyBox uuencode.
@@ -30,49 +26,16 @@ elif [ -z "$REMOTE_USER" ] && { [ -z "$SERVER_SOFTWARE" ] || [ -z "$GATEWAY_INTE
 fi
 
 # CSRF / Same-Origin check on state-changing POST requests
-if [ "$REQUEST_METHOD" = "POST" ] && [ -n "$HTTP_HOST" ]; then
-    SRC_ORIGIN="${HTTP_ORIGIN:-$HTTP_REFERER}"
-    if [ -n "$SRC_ORIGIN" ]; then
-        SRC_HOST=$(printf '%s' "$SRC_ORIGIN" | sed -e 's#^https://##' -e 's#^http://##' -e 's#/.*$##')
-        if [ -n "$SRC_HOST" ] && [ "$SRC_HOST" != "$HTTP_HOST" ]; then
-            echo "Status: 403 Forbidden"
-            echo "Content-Type: application/json"
-            echo ""
-            echo '{"status":"error","message":"Forbidden: Cross-origin request rejected"}'
-            exit 0
-        fi
-    fi
+if ! wap_cgi_check_origin; then
+    echo "Status: 403 Forbidden"
+    echo "Content-Type: application/json"
+    echo ""
+    echo '{"status":"error","message":"Forbidden: Cross-origin request rejected"}'
+    exit 0
 fi
 
 get_conf_val() {
-    key="$1"
-    if [ -f /tmp/sys.conf ] && [ -f /mnt/jffs2/sys.conf ]; then
-        if [ /tmp/sys.conf -nt /mnt/jffs2/sys.conf ]; then
-            conf_order="/tmp/sys.conf /mnt/jffs2/sys.conf"
-        else
-            conf_order="/mnt/jffs2/sys.conf /tmp/sys.conf"
-        fi
-    else
-        conf_order="/mnt/jffs2/sys.conf /tmp/sys.conf /etc/sys.conf /root/mtlk/etc/sys.conf"
-    fi
-    for conf in $conf_order; do
-        if [ -f "$conf" ]; then
-            val=$(awk -v k="$key" '
-                $0 ~ "^[ \t]*" k "[ \t]*=" {
-                    idx = index($0, "=")
-                    v = substr($0, idx + 1)
-                    sub(/^[ \t]+/, "", v)
-                    sub(/[ \t\r]+$/, "", v)
-                    print v
-                }
-            ' "$conf" 2>/dev/null | tail -n 1)
-            if [ -n "$val" ]; then
-                printf '%s' "$val"
-                return 0
-            fi
-        fi
-    done
-    return 1
+    wap_sysconf_get "$1" "" newest
 }
 
 is_pidfile_alive() {

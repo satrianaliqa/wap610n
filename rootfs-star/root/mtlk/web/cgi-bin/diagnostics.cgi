@@ -1,14 +1,10 @@
 #!/bin/sh
 # Hardened Real-time Diagnostics & System Log CGI for Cisco Linksys WAP610N
 set -f
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
 # Retrieve admin password from system configuration (/mnt/jffs2 first)
-ADMIN_PASS=""
-for conf in /mnt/jffs2/sys.conf /tmp/sys.conf /etc/sys.conf /root/mtlk/etc/sys.conf; do
-    if [ -f "$conf" ] && [ -z "$ADMIN_PASS" ]; then
-        ADMIN_PASS=$(awk '/^\^?(Admin)?Password[ \t]*=/ {idx = index($0, "="); val = substr($0, idx + 1); sub(/^[ \t]+/, "", val); sub(/[ \t\r]+$/, "", val); print val}' "$conf" 2>/dev/null | tail -n 1)
-    fi
-done
+ADMIN_PASS=$(wap_admin_pass)
 
 # Authenticate request fail-closed
 if [ -n "$HTTP_AUTHORIZATION" ]; then
@@ -30,18 +26,12 @@ elif [ -z "$REMOTE_USER" ] && { [ -z "$SERVER_SOFTWARE" ] || [ -z "$GATEWAY_INTE
 fi
 
 # CSRF / Same-Origin check on state-changing/active POST requests
-if [ "$REQUEST_METHOD" = "POST" ] && [ -n "$HTTP_HOST" ]; then
-    SRC_ORIGIN="${HTTP_ORIGIN:-$HTTP_REFERER}"
-    if [ -n "$SRC_ORIGIN" ]; then
-        SRC_HOST=$(printf '%s' "$SRC_ORIGIN" | sed -e 's#^https\?://##' -e 's#/.*$##')
-        if [ -n "$SRC_HOST" ] && [ "$SRC_HOST" != "$HTTP_HOST" ]; then
-            echo "Status: 403 Forbidden"
-            echo "Content-Type: text/plain; charset=utf-8"
-            echo ""
-            echo "Forbidden: Cross-origin request rejected"
-            exit 0
-        fi
-    fi
+if ! wap_cgi_check_origin; then
+    echo "Status: 403 Forbidden"
+    echo "Content-Type: text/plain; charset=utf-8"
+    echo ""
+    echo "Forbidden: Cross-origin request rejected"
+    exit 0
 fi
 
 url_decode() {

@@ -1,5 +1,6 @@
 #!/bin/sh
 DIAG_LOG=/bin/diag_log.sh
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
 ###########################################################################
 # This is the init script run from the mtlk etc folder
@@ -95,22 +96,18 @@ fi
 
 wlan_filename="wlan0.conf"
 
-NETWORK_TYPE=`awk -F "=" '/^network_type/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/$wlan_filename`
+NETWORK_TYPE=$(wap_conf_get_file /tmp/$wlan_filename network_type "")
 
 # Set single-band mode for VB. (Currently, there is no dual-band VB) 
 WLAN_NUM_BANDS=1
 
 #WPS additions
-WPS_ON=`awk -F "=" '/^NonProc_WPS_ActivateWPS/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/$wlan_filename`
-if [ ! $WPS_ON ]
-then 
-	WPS_ON=0
-fi
+WPS_ON=$(wap_conf_get_file /tmp/$wlan_filename NonProc_WPS_ActivateWPS 0)
 
 # Get the IP and subnet from sys.conf:
-IP_WLAN=`awk -F "=" '/^ip_wlan/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-SUBNET_WLAN=`awk -F "=" '/^subnet_wlan/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
-HOST_NAME=`awk -F "=" '/^HostName/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
+IP_WLAN=$(wap_conf_get_file /tmp/sys.conf ip_wlan "")
+SUBNET_WLAN=$(wap_conf_get_file /tmp/sys.conf subnet_wlan "")
+HOST_NAME=$(wap_conf_get_file /tmp/sys.conf HostName "")
 	
 export KERNEL_VER
 export MOD_EXT

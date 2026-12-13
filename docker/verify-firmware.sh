@@ -260,7 +260,7 @@ sudo $CONTAINER_CMD run --rm --privileged \
 
         # Shell syntax check of scripts as actually packaged in the ramdisk
         RD_SH_OK=1
-        for s in /tmp/mnt_chk/bin/* /tmp/mnt_chk/etc/*.sh /tmp/mnt_chk/etc/udhcpc/* /tmp/mnt_chk/root/mtlk/etc/*.sh /tmp/mnt_chk/root/mtlk/web/*.sh /tmp/mnt_chk/root/mtlk/web/cgi-bin/*.cgi; do
+        for s in /tmp/mnt_chk/bin/* /tmp/mnt_chk/lib/*.sh /tmp/mnt_chk/etc/*.sh /tmp/mnt_chk/etc/udhcpc/* /tmp/mnt_chk/root/mtlk/etc/*.sh /tmp/mnt_chk/root/mtlk/web/*.sh /tmp/mnt_chk/root/mtlk/web/cgi-bin/*.cgi; do
             [ -f \"\$s\" ] || continue
             case \"\$(head -c 64 \"\$s\" 2>/dev/null | tr -d '\\0' | head -n 1)\" in
                 *bin/sh*)
@@ -283,6 +283,14 @@ sudo $CONTAINER_CMD run --rm --privileged \
             exit 1
         fi
 
+        # BusyBox 1.8.1 sed BRE compatibility guard (reject GNU \\? in sed)
+        if grep -rnE 'sed .*https\\\\\?://' /tmp/mnt_chk/bin /tmp/mnt_chk/lib /tmp/mnt_chk/etc /tmp/mnt_chk/root/mtlk 2>/dev/null; then
+            echo '   - BusyBox 1.8.1 sed guard      : ❌ TERDETEKSI GNU regex https\\?://!'
+            exit 1
+        else
+            echo '   - BusyBox 1.8.1 sed guard      : ✅ BERSIH'
+        fi
+
         # Host-path leak check inside ramdisk scripts & configs
         if grep -rnE '/home/satszz|/workspaces/wap610n' /tmp/mnt_chk/etc /tmp/mnt_chk/root/mtlk/etc /tmp/mnt_chk/bin 2>/dev/null; then
             echo '   - Host Path Leak Check          : ❌ TERDETEKSI hardcoded host path!'
@@ -303,7 +311,7 @@ fi
 # 5. Check Critical Shell Scripts Syntax
 echo -n "5. Pengecekan Sintaks Seluruh Skrip Shell Kritis: "
 SCRIPTS_OK=1
-for s in "$ROOT_DIR"/rootfs-star/bin/* "$ROOT_DIR"/rootfs-star/root/mtlk/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/udhcpc/* "$ROOT_DIR"/rootfs-star/root/mtlk/web/cgi-bin/*.cgi; do
+for s in "$ROOT_DIR"/rootfs-star/bin/* "$ROOT_DIR"/rootfs-star/lib/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/udhcpc/* "$ROOT_DIR"/rootfs-star/root/mtlk/web/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/web/cgi-bin/*.cgi; do
     if [ -f "$s" ]; then
         FIRST_LINE=$(head -c 64 "$s" 2>/dev/null | tr -d '\0' | head -n 1)
         case "$FIRST_LINE" in
