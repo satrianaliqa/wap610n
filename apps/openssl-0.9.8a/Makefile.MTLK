@@ -28,7 +28,7 @@ CONF:
          --openssldir=/usr/lib/ssl -L$(E_CROSS)/lib -ldl \
          -I$(E_CROSS)/include $(OPENSSL_OPTS) no-threads \
          shared no-idea no-mdc2 no-rc5 no-bf no-cast no-rc2 no-md2 no-ripemd \
-         no-ec no-ecdh no-ecdsa no-ocsp no-engine no-hw no-store no-ssl2 no-comp no-krb5
+         no-ec no-ecdh no-ecdsa no-ocsp no-hw no-store no-ssl2 no-comp no-krb5
 
 COMP:
 	$(MAKE) CC=$(CC) -f Makefile build_libs build-shared
