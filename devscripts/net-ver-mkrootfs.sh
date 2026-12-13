@@ -355,7 +355,8 @@ check_marker() {
 		OVERLAY_OK=0
 	fi
 }
-check_marker root/mtlk/etc/mtlk_init.sh "/proc/sys/vm/min_free_kbytes"
+check_marker root/mtlk/etc/mtlk_init.sh "/etc/sysctl.conf"
+check_marker etc/sysctl.conf "vm.min_free_kbytes"
 check_marker root/mtlk/etc/mtlk_init.sh "echo 1 > /dev/led0"
 check_marker root/mtlk/etc/mtlk_init_hostname.sh 'if [ -z "$1" ]'
 check_marker root/mtlk/web/status/device_status.asp "Access Point Information"
