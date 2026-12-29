@@ -17,7 +17,7 @@ function setTab(idx){
   ren();
   refreshAll(true).then(()=>{
     if(P[T][2]===tab){
-      ren();
+      if(!S.dirty&&!isBusyEdit())ren();
       if(tab==='diagnostics'&&S.logOut.indexOf('Click Refresh')===0)loadSysLog();
       if(tab==='packages'&&!S.pkg)loadPkgs();
     }

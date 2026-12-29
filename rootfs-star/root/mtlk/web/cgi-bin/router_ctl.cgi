@@ -87,7 +87,7 @@ P_SHORT_PRE="" P_SHORT_SLOT="" P_STBC="" P_SHORT_GI="" P_STA_KA=""
 P_ROUTES="" P_VLANS="" P_DOWN="" P_UP="" P_PROVIDER="" P_HOSTNAME="" P_USERNAME=""
 P_PASSWORD="" P_TOKEN="" P_CUSTOM_URL="" P_INTERVAL="" P_TEST_NOW=""
 P_TARGET="" P_MAX_FAIL="" P_ACT_MODE="" P_TZ="" P_NIGHT="" P_SSH_KEYS="" P_RC_LOCAL=""
-P_BAND="" P_ESSID="" P_SEC="" P_PSK="" P_IPCFG="" P_IP="" P_GW=""
+P_BAND="" P_ESSID="" P_SEC="" P_PSK="" P_IPCFG="" P_IP="" P_GW="" P_BSSID=""
 P_RMODE="" P_WPROTO="" P_WIP="" P_WMASK="" P_WGW="" P_WD1="" P_WD2="" P_WMTU=""
 P_SPI="" P_WPING="" P_WMGMT="" P_WSSH="" P_TCPMSS="" P_DMZ="" P_PORTFWD=""
 
@@ -157,6 +157,7 @@ for kv in $QUERY; do
         rc_local) P_RC_LOCAL="$dv" ;;
         band) P_BAND="$sl" ;;
         essid) P_ESSID="$sl" ;;
+        bssid) P_BSSID="$sl" ;;
         sec_mode) P_SEC="$sl" ;;
         psk) P_PSK="$sl" ;;
         ip_config_method) P_IPCFG="$sl" ;;

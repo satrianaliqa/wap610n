@@ -20,7 +20,16 @@ then
 		
 		if ! pidof wpa_supplicant >/dev/null 2>&1
 		then
-			if [ "$BRIDGE_MODE" != "0" ]
+			mkdir -p /var/run/wpa_supplicant 2>/dev/null || true
+			ROUTER_MODE=`awk -F "=" '/^ROUTER_MODE/ {str = $2; gsub(/[ \t\r]/, "", str); print str}' /mnt/jffs2/router.conf 2>/dev/null | tail -n 1`
+			if [ "$ROUTER_MODE" = "wisp" ]; then
+				# In WISP Client Router mode, wlan0 is WAN (not bridged to br0)
+				if [ "$unconfigured" = "1" ]; then
+					echo "Wireless is unconfigured, clearing supplicant config."
+					echo > /mnt/jffs2/wpa_supplicant0.conf
+				fi
+				$WPA_APPS_PATH/wpa_supplicant -Dwext -iwlan0 -c $WPA_CONFIGS_PATH/wpa_supplicant0.conf > /dev/null 2>/dev/null &
+			elif [ "$BRIDGE_MODE" != "0" ]
 			then
 				# if the bridge mode is mac_clon
 				if [ "$BRIDGE_MODE" = "3" ] && [ -e /tmp/mac_cloning.addr ]

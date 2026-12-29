@@ -57,13 +57,18 @@ else
 	if [ "$ROUTE_PASS_NUM" = "1" ]
 	then
 		# This is the first time the route script is run
-		# Add wlan0 to the bridge
-		ifconfig wlan0 0.0.0.0 
+		# In WISP Client Router mode, wlan0 is the WAN uplink and must NOT join br0.
+		ROUTER_MODE=`awk -F "=" '/^ROUTER_MODE/ {str = $2; gsub(/[ \t\r]/, "", str); print str}' /mnt/jffs2/router.conf 2>/dev/null | tail -n 1`
+		ifconfig wlan0 0.0.0.0
 		ifconfig wlan0 up
-		if ! brctl addif br0 wlan0; then
-			$DIAG_LOG "network init: failed to add wlan0 to br0" 2>/dev/null || true
-			echo "network init: wlan0 bridge attach failed" > /tmp/init_failed
-			return 1
+		if [ "$ROUTER_MODE" != "wisp" ]; then
+			if ! brctl addif br0 wlan0; then
+				$DIAG_LOG "network init: failed to add wlan0 to br0" 2>/dev/null || true
+				echo "network init: wlan0 bridge attach failed" > /tmp/init_failed
+				return 1
+			fi
+		else
+			echo "WISP mode: keeping wlan0 detached from br0"
 		fi
 	else 
 		# This is the second pass - set up MAC addr for mac cloning

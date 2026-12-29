@@ -446,11 +446,30 @@ restart_ap_hostapd() {
 }
 
 reactivate_sta() {
+	mkdir -p /var/run/wpa_supplicant 2>/dev/null || true
+	r_mode=$(awk -F '=' '/^ROUTER_MODE/ {s=$2; gsub(/[ \t\r]/,"",s); print s}' /mnt/jffs2/router.conf 2>/dev/null | tail -n 1)
+	bridging=$(get_param BridgeMode)
+	[ -n "$bridging" ] || bridging=0
+	want_br=0
+	[ "$r_mode" != "wisp" ] && [ "$bridging" -gt 0 ] 2>/dev/null && want_br=1
+
 	pids=$(ps | awk '/wpa_supplicant/ && !/awk/ { print $1 }')
+	need_restart=0
+	if [ -n "$pids" ]; then
+		if ps ww | awk '/wpa_supplicant/ && !/awk/' | grep -q -- '-bbr0'; then
+			[ "$want_br" = "0" ] && need_restart=1
+		else
+			[ "$want_br" = "1" ] && need_restart=1
+		fi
+	fi
+	if [ "$need_restart" = "1" ]; then
+		for p in $pids; do kill "$p" >/dev/null 2>&1 || true; done
+		sleep 1
+		for p in $pids; do kill -9 "$p" >/dev/null 2>&1 || true; done
+		pids=""
+	fi
 	if [ -z "$pids" ]; then
-		bridging=$(get_param BridgeMode)
-		[ -n "$bridging" ] || bridging=0
-		if [ "$bridging" -gt 0 ] 2>/dev/null; then
+		if [ "$want_br" = "1" ]; then
 			if [ "$bridging" = "3" ] && [ -f /tmp/mac_cloning.addr ]; then
 				mac_addr=$(tr 'a-f' 'A-F' < /tmp/mac_cloning.addr | tr -d '\r\n' | awk '{print $1}')
 				"$WPA_SUPPLICANT" -Dwext -bbr0 -i"$IFACE" -c "$WPA_CONF_FILE" -p "maclone=$mac_addr" >/dev/null 2>&1 &

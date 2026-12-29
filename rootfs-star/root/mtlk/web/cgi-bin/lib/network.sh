@@ -49,10 +49,22 @@ handle_quick_setup() {
     [ "$P_BAND" = "0" ] || [ "$P_BAND" = "1" ] || json_error "Invalid frequency band"
     [ -n "$P_ESSID" ] && [ ${#P_ESSID} -le 32 ] || json_error "SSID must be 1-32 characters"
     case "$P_ESSID" in *\"*|*\`*|*\$*|*\\*) json_error "SSID contains unsupported shell quote characters" ;; esac
-    [ "$P_SEC" = "1" ] || [ "$P_SEC" = "3" ] || [ "$P_SEC" = "keep" ] || json_error "Quick Setup supports Open (1), WPA2-AES (3), or keep"
-    if [ "$P_SEC" = "3" ]; then
+    [ "$P_SEC" = "1" ] || [ "$P_SEC" = "3" ] || [ "$P_SEC" = "3m" ] || [ "$P_SEC" = "keep" ] || json_error "Quick Setup supports Open (1), WPA2-AES (3), WPA/WPA2 Mixed (3m), or keep"
+    if [ "$P_SEC" = "3" ] || [ "$P_SEC" = "3m" ]; then
         [ ${#P_PSK} -ge 8 ] && [ ${#P_PSK} -le 64 ] || json_error "Passphrase must be 8-64 characters"
     fi
+    if [ -n "$P_BSSID" ]; then
+        is_mac "$P_BSSID" || json_error "Invalid BSSID MAC address"
+        P_BSSID=$(printf '%s' "$P_BSSID" | tr '[:lower:]' '[:upper:]')
+    fi
+    if [ -n "$P_MAC_CLONE" ] && [ "$P_MAC_CLONE" != "0" ]; then
+        is_mac "$P_MAC_CLONE" || json_error "Invalid cloned MAC address"
+        P_MAC_CLONE=$(printf '%s' "$P_MAC_CLONE" | tr '[:lower:]' '[:upper:]')
+    else
+        P_MAC_CLONE="0"
+    fi
+    [ -n "$P_WD1" ] && { is_ipv4 "$P_WD1" || json_error "Invalid WAN DNS 1"; }
+    [ -n "$P_WD2" ] && { is_ipv4 "$P_WD2" || json_error "Invalid WAN DNS 2"; }
     [ "$P_IPCFG" = "0" ] || [ "$P_IPCFG" = "1" ] || json_error "Invalid IP config method"
     [ -n "$P_RMODE" ] || P_RMODE="bridge"
     case "$P_RMODE" in bridge|router|wisp) ;; *) json_error "Invalid router_mode" ;; esac
@@ -65,6 +77,7 @@ handle_quick_setup() {
             is_ipv4 "$P_WIP" || json_error "Invalid WAN IPv4"
             is_netmask "$P_WMASK" || json_error "Invalid WAN Subnet Mask"
             [ -n "$P_WGW" ] && { is_ipv4 "$P_WGW" || json_error "Invalid WAN Gateway"; }
+            [ "$P_WIP" = "$P_IP" ] && json_error "WAN IPv4 cannot equal LAN IPv4"
         fi
     fi
     if [ "$P_IPCFG" = "1" ]; then
@@ -79,6 +92,9 @@ handle_quick_setup() {
     fi
 
     cur_nt=$(get_conf wlan0.conf network_type 2)
+    cur_band=$(get_conf wlan0.conf FrequencyBand 1)
+    cur_ip=$(get_conf sys.conf ip_lan 192.168.1.1)
+    cur_rmode=$(get_kv_file "$JFFS/router.conf" ROUTER_MODE bridge)
     net_mode="23"
     [ "$P_BAND" = "0" ] && net_mode="14"
 
@@ -91,12 +107,15 @@ handle_quick_setup() {
     cur_ssh=$(get_kv_file "$JFFS/router.conf" WAN_SSH 0)
     cur_mss=$(get_kv_file "$JFFS/router.conf" TCPMSS 1)
     cur_dmz=$(get_kv_file "$JFFS/router.conf" DMZ_IP "")
+    [ -n "$P_WD1" ] || P_WD1="$cur_wd1"
+    [ -n "$P_WD2" ] || P_WD2="$cur_wd2"
 
     lock_cfg
-    write_router_conf "$P_RMODE" "${P_WPROTO:-dhcp}" "$P_WIP" "${P_WMASK:-255.255.255.0}" "$P_WGW" "$cur_wd1" "$cur_wd2" "$cur_mtu" "$cur_spi" "$cur_ping" "$cur_mgmt" "$cur_ssh" "$cur_mss" "$cur_dmz" || { unlock_cfg; json_error "Failed saving router configuration"; }
+    write_router_conf "$P_RMODE" "${P_WPROTO:-dhcp}" "$P_WIP" "${P_WMASK:-255.255.255.0}" "$P_WGW" "$P_WD1" "$P_WD2" "$cur_mtu" "$cur_spi" "$cur_ping" "$cur_mgmt" "$cur_ssh" "$cur_mss" "$cur_dmz" || { unlock_cfg; json_error "Failed saving router configuration"; }
     ensure_jffs_conf sys.conf
     ensure_jffs_conf wlan0.conf
     set_conf_kv "$JFFS/sys.conf" BridgeMode "$P_BR_MODE" || { unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/sys.conf" MacCloningAddr "$P_MAC_CLONE" || { unlock_cfg; json_error "Failed saving sys.conf"; }
     set_conf_kv "$JFFS/sys.conf" ip_config_method "$P_IPCFG" || { unlock_cfg; json_error "Failed saving sys.conf"; }
     set_conf_kv "$JFFS/sys.conf" DHCPDEnabled "$P_ENABLED" || { unlock_cfg; json_error "Failed saving sys.conf"; }
     set_conf_kv "$JFFS/wlan0.conf" network_type "$P_NET_TYPE" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
@@ -107,26 +126,62 @@ handle_quick_setup() {
     set_conf_kv "$JFFS/wlan0.conf" NetworkMode "$net_mode" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
     set_conf_kv "$JFFS/wlan0.conf" NonProc_ESSID "$P_ESSID" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
     set_conf_kv "$JFFS/wlan0.conf" Wildcard_ESSID "$P_ESSID" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    if [ "$P_NET_TYPE" = "0" ]; then
+        set_conf_kv "$JFFS/wlan0.conf" Channel "0" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+        set_conf_kv "$JFFS/wlan0.conf" BSSID "$P_BSSID" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    elif [ "$P_BAND" != "$cur_band" ]; then
+        set_conf_kv "$JFFS/wlan0.conf" Channel "0" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    fi
     if [ "$P_SEC" != "keep" ]; then
-        set_conf_kv "$JFFS/wlan0.conf" NonProcSecurityMode "$P_SEC" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
-        if [ "$P_SEC" = "3" ]; then
-            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Mode "2" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
-            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Encapsulation "1" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+        if [ "$P_SEC" = "3m" ]; then
+            set_conf_kv "$JFFS/wlan0.conf" NonProcSecurityMode "3" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Mode "3" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Encapsulation "2" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
             set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_PSK "$P_PSK" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+        else
+            set_conf_kv "$JFFS/wlan0.conf" NonProcSecurityMode "$P_SEC" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+            if [ "$P_SEC" = "3" ]; then
+                set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Mode "2" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+                set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Encapsulation "1" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+                set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_PSK "$P_PSK" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+            fi
         fi
     fi
     set_conf_kv "$JFFS/wlan0.conf" unconfigured "0" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" forceWlanDisconnect "0" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
     if [ "$P_IPCFG" = "1" ]; then
         set_conf_kv "$JFFS/sys.conf" ip_lan "$P_IP"
         set_conf_kv "$JFFS/sys.conf" subnet_lan "$P_SUBNET"
         set_conf_kv "$JFFS/wlan0.conf" ip_lan "$P_IP"
         set_conf_kv "$JFFS/wlan0.conf" subnet_lan "$P_SUBNET"
-        if [ -n "$P_GW" ]; then
-            set_conf_kv "$JFFS/sys.conf" default_gw "$P_GW"
-            set_conf_kv "$JFFS/wlan0.conf" default_gw "$P_GW"
-        elif [ "$P_RMODE" != "bridge" ]; then
+        if [ "$P_RMODE" != "bridge" ]; then
             set_conf_kv "$JFFS/sys.conf" default_gw "$P_IP"
             set_conf_kv "$JFFS/wlan0.conf" default_gw "$P_IP"
+        elif [ -n "$P_GW" ]; then
+            set_conf_kv "$JFFS/sys.conf" default_gw "$P_GW"
+            set_conf_kv "$JFFS/wlan0.conf" default_gw "$P_GW"
+        else
+            set_conf_kv "$JFFS/sys.conf" default_gw "0.0.0.0"
+            set_conf_kv "$JFFS/wlan0.conf" default_gw "0.0.0.0"
+        fi
+        # Auto-sync udhcpd pool if LAN subnet prefix or mask changed
+        lan_pfx="${P_IP%.*}"
+        lan_last="${P_IP##*.}"
+        cur_ds=$(get_conf sys.conf DHCPDStartAddress "")
+        cur_de=$(get_conf sys.conf DHCPDEndAddress "")
+        cur_dm=$(get_conf sys.conf DHCPDSubnet "")
+        if [ "$P_IP" != "$cur_ip" ] || [ "${cur_ds%.*}" != "$lan_pfx" ] || [ "${cur_de%.*}" != "$lan_pfx" ] || [ "$cur_dm" != "$P_SUBNET" ]; then
+            if [ "$lan_last" -ge 100 ] 2>/dev/null && [ "$lan_last" -le 200 ] 2>/dev/null; then
+                new_ds="${lan_pfx}.10"
+                new_de="${lan_pfx}.90"
+            else
+                new_ds="${lan_pfx}.100"
+                new_de="${lan_pfx}.200"
+            fi
+            set_conf_kv "$JFFS/sys.conf" DHCPDStartAddress "$new_ds"
+            set_conf_kv "$JFFS/sys.conf" DHCPDEndAddress "$new_de"
+            set_conf_kv "$JFFS/sys.conf" DHCPDSubnet "$P_SUBNET"
+            set_conf_kv "$JFFS/sys.conf" DHCPDWINS "$P_IP"
         fi
     fi
     sync_sys_and_wlan
@@ -134,12 +189,15 @@ handle_quick_setup() {
 
     need_reboot=0
     [ "$P_NET_TYPE" != "$cur_nt" ] && need_reboot=1
-    rm_cur=$(get_kv_file "$JFFS/router.conf" ROUTER_MODE bridge)
-    if [ "$rm_cur" = "bridge" ] && [ "$P_NET_TYPE" = "0" ]; then
-        set_conf_kv "$JFFS/sys.conf" DHCPDEnabled "0" || true
-        set_conf_kv "$JFFS/wlan0.conf" DHCPDEnabled "0" || true
+    [ "$P_BAND" != "$cur_band" ] && need_reboot=1
+    if [ "$P_RMODE" = "wisp" ] && [ "$cur_rmode" != "wisp" ]; then
+        need_reboot=1
+    elif [ "$cur_rmode" = "wisp" ] && [ "$P_RMODE" != "wisp" ]; then
+        need_reboot=1
     fi
     if [ "$need_reboot" = "1" ]; then
+        # Pre-generate wpa_supplicant0.conf / hostapd0.conf before persisting to NOR flash
+        [ -x /root/mtlk/web/init_security.sh ] && /root/mtlk/web/init_security.sh Set_security_only >/dev/null 2>&1 || true
         [ -x /bin/config_save.sh ] && /bin/config_save.sh >/dev/null 2>&1 || true
         ( sleep 2; sync; /sbin/reboot ) </dev/null >/dev/null 2>&1 &
     else
