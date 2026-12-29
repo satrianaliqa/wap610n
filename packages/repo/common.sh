@@ -71,6 +71,32 @@ strip_stage_elfs() {
 	done
 }
 
+verify_stage_abi() {
+	local stage="$1"
+	local fail=0
+	local f needed lib
+	while IFS= read -r f; do
+		file "${f}" 2>/dev/null | grep -q 'ELF .* ARM' || continue
+		needed="$("${CROSS_PREFIX}-readelf" -d "${f}" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\].*/\1/p')"
+		for lib in ${needed}; do
+			case "${lib}" in
+				libcrypto.so.0.9.8|libssl.so.0.9.8) continue ;;
+			esac
+			if [ ! -e "${REPO_ROOT}/rootfs-star/lib/${lib}" ] && [ ! -e "${SYSROOT_OPT}/lib/${lib}" ]; then
+				echo "ABI ERROR: ${f} requires missing library '${lib}' (not in rootfs-star/lib or /opt/lib)" >&2
+				fail=1
+			fi
+		done
+		if "${CROSS_PREFIX}-nm" -D -u "${f}" 2>/dev/null | grep -Eq '^[[:space:]]*U[[:space:]]+atexit$'; then
+			echo "ABI ERROR: ${f} has undefined symbol 'atexit' (absent from router libuClibc-0.9.29.so)" >&2
+			fail=1
+		fi
+	done < <(find "${stage}" -type f)
+	if [ "${fail}" -ne 0 ]; then
+		return 1
+	fi
+}
+
 make_wpk() {
 	local pkg="$1"
 	local ver="$2"
@@ -81,6 +107,7 @@ make_wpk() {
 	local fn="${pkg}_${ver}_arm-uclibc.wpk"
 
 	strip_stage_elfs "${stage}"
+	verify_stage_abi "${stage}"
 	rm -rf "${pkg_tmp}"
 	mkdir -p "${pkg_tmp}"
 

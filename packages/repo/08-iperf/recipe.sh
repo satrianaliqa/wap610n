@@ -28,6 +28,17 @@ cd "${SRC}"
 	ac_cv_func_malloc_0_nonnull=yes \
 	ac_cv_func_realloc_0_nonnull=yes
 
+# Router libuClibc-0.9.29.so exports on_exit (not atexit); shim atexit locally
+cat > atexit_compat.c <<'EOF'
+extern int on_exit(void (*fn)(int, void *), void *arg);
+int atexit(void (*fn)(void))
+{
+	return on_exit((void (*)(int, void *))fn, (void *)0);
+}
+EOF
+"${CC}" ${PKG_CFLAGS} -c atexit_compat.c -o "${SRC}/atexit_compat.o"
+sed -i "s|^iperf_LDADD = |iperf_LDADD = ${SRC}/atexit_compat.o |" src/Makefile
+
 make -j"${JOBS}"
 install -m 755 src/iperf "${STAGE}/bin/iperf"
 make_wpk "${PKG}" "${VER}" "" "TCP/UDP network throughput benchmark tool" "${STAGE}"

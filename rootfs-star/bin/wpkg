@@ -449,10 +449,11 @@ install_one() {
 	fi
 
 	# Unpack .wpk (contains CONTROL and data.tar.gz)
+	# Avoid BusyBox 1.8.1 'tar -xzf'/'-tzf' which deadlocks on ARM uClibc 2.6.16.
 	_stage="$CACHE_DIR/unpack.$$"
 	rm -rf "$_stage"
 	mkdir -p "$_stage" || { rm -f "$_wpk"; return 1; }
-	if ! tar -xzf "$_wpk" -C "$_stage" 2>/dev/null; then
+	if ! gzip -t "$_wpk" 2>/dev/null || ! gzip -dc "$_wpk" 2>/dev/null | tar -xf - -C "$_stage" 2>/dev/null; then
 		rm -rf "$_stage" "$_wpk"
 		echo "wpkg: failed to extract package archive $_fn" >&2
 		return 1
@@ -465,7 +466,7 @@ install_one() {
 
 	# Record file list and guard against unsafe paths (absolute or ..)
 	_flist="$INSTALLED_DIR/$_pkg.files.tmp"
-	if ! tar -tzf "$_stage/data.tar.gz" > "$_flist" 2>/dev/null; then
+	if ! gzip -t "$_stage/data.tar.gz" 2>/dev/null || ! gzip -dc "$_stage/data.tar.gz" 2>/dev/null | tar -tf - > "$_flist" 2>/dev/null; then
 		rm -rf "$_stage" "$_wpk" "$_flist"
 		echo "wpkg: invalid data.tar.gz inside $_fn" >&2
 		return 1
@@ -476,7 +477,7 @@ install_one() {
 		return 1
 	fi
 
-	if ! tar -xzf "$_stage/data.tar.gz" -C "$OPT_DIR" 2>/dev/null; then
+	if ! gzip -dc "$_stage/data.tar.gz" 2>/dev/null | tar -xf - -C "$OPT_DIR" 2>/dev/null; then
 		rm -rf "$_stage" "$_wpk" "$_flist"
 		echo "wpkg: failed extracting files into $OPT_DIR" >&2
 		return 1

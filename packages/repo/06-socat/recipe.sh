@@ -28,9 +28,14 @@ cd "${SRC}"
 	CFLAGS="${PKG_CFLAGS}" \
 	LDFLAGS="${PKG_LDFLAGS}" \
 	ac_cv_have_z_modifier=no \
+	ac_cv_lib_rt_clock_gettime=no \
+	ac_cv_search_clock_gettime=no \
+	ac_cv_func_clock_gettime=no \
 	sc_cv_termios_ispeed=no \
 	ac_cv_ispeed_offset=-1
 
+# Router /lib does not ship librt.so.0
+sed -i 's/[[:space:]]-lrt\b//g' Makefile
 make -j"${JOBS}" socat
 install -m 755 socat "${STAGE}/bin/socat"
 make_wpk "${PKG}" "${VER}" "" "Multipurpose bidirectional byte-stream relay (TCP/UDP/serial)" "${STAGE}"
