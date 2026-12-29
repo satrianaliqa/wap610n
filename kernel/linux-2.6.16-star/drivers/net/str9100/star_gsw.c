@@ -1958,7 +1958,9 @@ static int star_gsw_uninstall_isr(struct net_device *dev)
 				txdesc_ptr->length = 0;
 			}
 			txring.cur_index = 0;
+#if defined(FREE_TX_SKB_MULTI) || defined(STAR_GSW_TIMER)
 			txring.to_free_index = 0;
+#endif
 			GSW_WRITE_TSSD((u32)txring.phy_addr);
 		}
 		if (rxring.vir_addr) {
