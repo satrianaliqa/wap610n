@@ -26,8 +26,8 @@ Checklist pengembangan dan stabilisasi firmware yang tersinkronisasi dengan bran
 | **Phase 7** | Code Structure & DX Refactor (`STB-01..04`, `DX-01..02`) | 6 | 6 | Done (29 files, `make dev-check` PASS) |
 | **Phase 8** | Full-Stack Low-Level Bug Hunt & Hardening (Kernel/C89/Runtime/QA) | 4 | 4 | Done on `testing` (CI + Live SSH Verify) |
 | **Phase 9** | Live-HW Quirk Fixes & BusyBox Familiar Linux Applet Suite | 4 | 4 | Done on `testing` (CI + Live SSH Verify) |
-| **Phase 10** | OpenSSL OCSP Fix, Pure Modern SPA, Native TLS 1.2 (`tlsget`) & `wpkg` Package Manager + WebUI | 5 | 5 | In Progress on `testing` |
-| **Total** | | **80** | **84** | |
+| **Phase 10** | OpenSSL OCSP Fix, Pure Modern SPA, Native TLS 1.2 (`tlsget`) & `wpkg` Package Manager + WebUI | 6 | 6 | Done & Live-HW Verified (`v2.1.00`) |
+| **Total** | | **81** | **85** | |
 
 ---
 
@@ -161,3 +161,4 @@ Audit hardware fisik `192.168.0.1` dan perluasan utilitas Linux familiar pada Bu
 - [x] **P10-03** *(Native TLS 1.2 `packages/tlsget` — BearSSL 0.6)*: bundle `bearssl-0.6.tar.gz` + 12 modern root CA (`ca_anchors.h`), buat `packages/tlsget/tlsget.c` C89 (`135 KB` stripped) dengan dukungan TLS 1.2, redirect `-L`, timeout `-m`, chunked decoding, clock fallback, dan `--sha256`; hubungkan `/bin/curl` `https://` ke `/usr/bin/tlsget`.
 - [x] **P10-04** *(`wpkg` Package Manager & `/opt -> /tmp/opt`)*: buat `rootfs-star/bin/wpkg` (POSIX `ash`, atomic lock, resolusi `Depends`, verifikasi SHA256/MD5, guard path aman, reverse-dep check, `auto.list` persistensi + boot restore hook di `mtlk_init_start.sh`, `status --json`), pindahkan `upnpd` dari base rootfs ke paket opsional `packages/repo/09-upnpd/`, dan tambah unit test `tests/test_wpkg.sh`.
 - [x] **P10-05** *(CI Package Repo & WebUI Packages Tab)*: buat 10 resep cross-compile di `packages/repo/` (`ncurses`, `htop`, `nano`, `libpcap`, `tcpdump`, `socat`, `strace`, `iperf`, `upnpd`, `http-serve`), workflow `.github/workflows/packages.yml` (publish ke GitHub Release `packages-v1`), backend CGI `wpkg.cgi`, dan tab WebUI `webui/js/06b-packages.js` (`#packages`).
+- [x] **P10-06** *(Live-HW Fixes & Full Internet Verification — `Arrasta_LT2`)*: hapus flag OpenSSL `no-ssl2` (`SSLv2_method`), hapus deadlock BusyBox 1.8.1 `tar -xzf`/`-tzf` & unsupported `gzip -t` di `wpkg` (`gzip -dc | tar`), tambah symlink `/usr/lib -> /tmp/opt/lib` untuk `ld-uClibc.so.0` (tanpa butuh `LD_LIBRARY_PATH`), hapus ketergantungan `librt.so.0` di `socat`, tambah shared PIC `atexit_compat.o` (`on_exit`) + `verify_stage_abi()` di `packages/repo/common.sh` untuk `libpcap`/`tcpdump`/`socat`/`iperf`, bersihkan `lang/` mati & export env di `run_webs.sh`. Terverifikasi live di `192.168.0.1`: `curl -sI https://github.com` (`HTTP/1.1 200 OK` via BearSSL TLS 1.2), `wpkg update/install/remove`, seluruh 10 paket jalan bersih tanpa `LD_LIBRARY_PATH`, reverse-dep guards aktif, dan `/cgi-bin/wpkg.cgi` teruji.
