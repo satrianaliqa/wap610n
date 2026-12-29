@@ -188,17 +188,30 @@ wap_admin_pass() {
 wap_cgi_check_origin() {
 	[ "$REQUEST_METHOD" = "POST" ] || return 0
 	[ -n "$HTTP_HOST" ] || return 0
-	_src="${HTTP_ORIGIN:-$HTTP_REFERER}"
-	[ -n "$_src" ] || return 0
-	[ "$_src" = "null" ] && return 1
-	case "$_src" in
-		https://*) _src="${_src#https://}" ;;
-		http://*)  _src="${_src#http://}" ;;
-		*) return 1 ;;
-	esac
-	_src="${_src%%/*}"
-	_src="${_src%%\?*}"
-	_src="${_src%%#*}"
+	if [ -n "$HTTP_ORIGIN" ]; then
+		_src="$HTTP_ORIGIN"
+		[ "$_src" = "null" ] && return 1
+		case "$_src" in
+			https://*) _src="${_src#https://}" ;;
+			http://*)  _src="${_src#http://}" ;;
+			*) return 1 ;;
+		esac
+		case "$_src" in
+			*/*|*\?*|*#*) return 1 ;;
+		esac
+	elif [ -n "$HTTP_REFERER" ]; then
+		_src="$HTTP_REFERER"
+		case "$_src" in
+			https://*) _src="${_src#https://}" ;;
+			http://*)  _src="${_src#http://}" ;;
+			*) return 1 ;;
+		esac
+		_src="${_src%%/*}"
+		_src="${_src%%\?*}"
+		_src="${_src%%#*}"
+	else
+		return 0
+	fi
 	_host="$HTTP_HOST"
 	_src="${_src%:80}"
 	_host="${_host%:80}"

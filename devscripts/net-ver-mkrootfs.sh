@@ -16,7 +16,7 @@ if [ ! -d "${ROOTFS_DIR}/bin" ]; then
 	mkdir -p "${ROOTFS_DIR}"
 	cp -a "${STAR_DIR}/." "${ROOTFS_DIR}/"
 else
-	for subdir in bin etc sbin usr var dev; do
+	for subdir in bin etc lib sbin usr var dev; do
 		if [ -d "${STAR_DIR}/${subdir}" ]; then
 			SUBDIR_EXCLUDES=""
 			for compiled_bin in \
@@ -34,6 +34,9 @@ else
 						;;
 				esac
 			done
+			if [ "${subdir}" = "lib" ]; then
+				SUBDIR_EXCLUDES="${SUBDIR_EXCLUDES} --exclude=libcrypto.so* --exclude=libssl.so* --exclude=libexpat.so*"
+			fi
 			mkdir -p "${ROOTFS_DIR}/${subdir}"
 			tar -C "${STAR_DIR}/${subdir}" ${SUBDIR_EXCLUDES} -cf - . | tar -C "${ROOTFS_DIR}/${subdir}" -xf - || {
 				echo "ERROR: Failed to sync ${STAR_DIR}/${subdir}"
@@ -99,17 +102,28 @@ load_custom_build_vars() {
 			fi
 		done < "config/WAP610N_VERSION"
 	fi
+	# Prefer output/.config_WAP610N (written by count_version.sh) as single version/build source of truth
+	if [ -f "output/.config_WAP610N" ]; then
+		if [ -z "${FIRMWARE_VERSION:-}" ]; then
+			FIRMWARE_VERSION=$(grep '^FIRMWARE_VERSION=' "output/.config_WAP610N" 2>/dev/null | head -n 1 | cut -d'"' -f2)
+		fi
+		if [ -z "${BUILD:-}" ] || [ "${BUILD}" = "auto" ] || [ "${BUILD}" = "0" ]; then
+			BUILD=$(grep '^FIRMWARE_BUILD=' "output/.config_WAP610N" 2>/dev/null | head -n 1 | cut -d'=' -f2 | tr -cd '0-9')
+		fi
+		if [ -z "${BUILD_GIT_SHA:-}" ]; then
+			BUILD_GIT_SHA=$(grep '^BUILD_GIT_SHA=' "output/.config_WAP610N" 2>/dev/null | head -n 1 | cut -d'"' -f2)
+		fi
+		if [ -z "${BUILD_GIT_BRANCH:-}" ]; then
+			BUILD_GIT_BRANCH=$(grep '^BUILD_GIT_BRANCH=' "output/.config_WAP610N" 2>/dev/null | head -n 1 | cut -d'"' -f2)
+		fi
+	fi
 	if [ -z "${FIRMWARE_VERSION:-}" ]; then
 		FIRMWARE_VERSION="${MAJOR:-2}.${MINOR:-0}.${PATCH:-00}"
 	fi
 	if [ -z "${BUILD:-}" ] || [ "${BUILD}" = "auto" ] || [ "${BUILD}" = "0" ]; then
-		if [ -f "output/.config_WAP610N" ]; then
-			BUILD=$(grep '^FIRMWARE_BUILD=' "output/.config_WAP610N" 2>/dev/null | head -n 1 | cut -d'=' -f2 | tr -cd '0-9')
-		fi
-		if { [ -z "${BUILD:-}" ] || [ "${BUILD}" = "0" ]; } && [ -n "${GITHUB_RUN_NUMBER:-}" ]; then
+		if [ -n "${GITHUB_RUN_NUMBER:-}" ]; then
 			BUILD="${GITHUB_RUN_NUMBER}"
-		fi
-		if { [ -z "${BUILD:-}" ] || [ "${BUILD}" = "0" ]; } && command -v git >/dev/null 2>&1; then
+		elif command -v git >/dev/null 2>&1; then
 			BUILD=$(git -c safe.directory='*' rev-list --count HEAD 2>/dev/null || true)
 		fi
 	fi
@@ -118,18 +132,12 @@ load_custom_build_vars() {
 	export BUILD
 
 	# Resolve Git commit SHA & branch (env -> output/.config_WAP610N -> git -> local)
-	if [ -z "${BUILD_GIT_SHA:-}" ] && [ -f "output/.config_WAP610N" ]; then
-		BUILD_GIT_SHA=$(grep '^BUILD_GIT_SHA=' "output/.config_WAP610N" 2>/dev/null | head -n 1 | cut -d'"' -f2)
-	fi
 	if [ -z "${BUILD_GIT_SHA:-}" ] && command -v git >/dev/null 2>&1; then
 		BUILD_GIT_SHA=$(git -c safe.directory='*' rev-parse --short=7 HEAD 2>/dev/null || true)
 	fi
 	BUILD_GIT_SHA=$(printf '%s' "${BUILD_GIT_SHA:-local}" | tr -cd 'A-Za-z0-9._-' | cut -c1-7)
 	[ -n "${BUILD_GIT_SHA}" ] || BUILD_GIT_SHA="local"
 
-	if [ -z "${BUILD_GIT_BRANCH:-}" ] && [ -f "output/.config_WAP610N" ]; then
-		BUILD_GIT_BRANCH=$(grep '^BUILD_GIT_BRANCH=' "output/.config_WAP610N" 2>/dev/null | head -n 1 | cut -d'"' -f2)
-	fi
 	if [ -z "${BUILD_GIT_BRANCH:-}" ] && command -v git >/dev/null 2>&1; then
 		BUILD_GIT_BRANCH=$(git -c safe.directory='*' rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 	fi
@@ -172,8 +180,15 @@ set_conf_kv() {
 
 load_custom_build_vars
 
-# Create /etc/version with full OpenWrt-style build identity
-echo "WAP610N v${FIRMWARE_VERSION} (${BUILD_GIT_BRANCH} / git-${BUILD_GIT_SHA} build ${BUILD}) - $(date -u '+%Y-%m-%d %H:%M:%S UTC')" > "${ROOTFS_DIR}/etc/version"
+# Create /etc/version with full OpenWrt-style build identity (deterministic with SOURCE_DATE_EPOCH)
+if [ -n "${SOURCE_DATE_EPOCH:-}" ] && [ "${SOURCE_DATE_EPOCH}" -gt 0 ] 2>/dev/null; then
+	BUILD_UTC_STR=$(date -u -d "@${SOURCE_DATE_EPOCH}" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || date -u '+%Y-%m-%d %H:%M:%S UTC')
+	BUILD_DATE_SHORT=$(date -u -d "@${SOURCE_DATE_EPOCH}" '+%b %d, %Y' 2>/dev/null || date -u '+%b %d, %Y')
+else
+	BUILD_UTC_STR=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
+	BUILD_DATE_SHORT=$(date -u '+%b %d, %Y')
+fi
+echo "WAP610N v${FIRMWARE_VERSION} (${BUILD_GIT_BRANCH} / git-${BUILD_GIT_SHA} build ${BUILD}) - ${BUILD_UTC_STR}" > "${ROOTFS_DIR}/etc/version"
 
 TMP_CFG_DIR=""
 TMP_CFG_IMG=""
@@ -204,7 +219,7 @@ if [ -f "config/mtdblock4-defaults/sys.conf" ] && [ -f "config/mtdblock4-default
 	set_conf_kv "${TMP_CFG_DIR}/sys.conf" "DHCPDDNS2" "${CUSTOM_DNS2:-}"
 	set_conf_kv "${TMP_CFG_DIR}/sys.conf" "AdminUserName" "${CUSTOM_ADMIN_USER:-}"
 	set_conf_kv "${TMP_CFG_DIR}/sys.conf" "AdminPassword" "${CUSTOM_ADMIN_PASS:-}"
-	if [ -n "${CUSTOM_ADMIN_PASS:-}" ] && [ -f "${ROOTFS_DIR}/etc/shadow" ] && command -v openssl >/dev/null 2>&1; then
+	if [ -n "${CUSTOM_ADMIN_PASS:-}" ] && [ "${CUSTOM_ADMIN_PASS}" != "admin" ] && [ -f "${ROOTFS_DIR}/etc/shadow" ] && command -v openssl >/dev/null 2>&1; then
 		NEW_SHADOW_HASH=$(printf '%s' "${CUSTOM_ADMIN_PASS}" | openssl passwd -1 -stdin 2>/dev/null || openssl passwd -1 "${CUSTOM_ADMIN_PASS}" 2>/dev/null || true)
 		case "$NEW_SHADOW_HASH" in
 			\$1\$*)
@@ -257,6 +272,9 @@ if [ -f "config/mtdblock4-defaults/sys.conf" ] && [ -f "config/mtdblock4-default
 		set_conf_kv "${ROOTFS_DIR}/root/mtlk/saved_configs/default_admin.conf" "WirelessMgmtEnabled" "${CUSTOM_WIRELESS_MGMT:-}"
 	fi
 
+	if [ -n "${SOURCE_DATE_EPOCH:-}" ] && [ "${SOURCE_DATE_EPOCH}" -gt 0 ] 2>/dev/null; then
+		find "${TMP_CFG_DIR}" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} + 2>/dev/null || true
+	fi
 	if command -v genext2fs >/dev/null 2>&1; then
 		genext2fs -U -b 128 -N 128 -d "${TMP_CFG_DIR}" "${TMP_CFG_IMG}" >/dev/null 2>&1
 	else
@@ -377,7 +395,7 @@ if [ -d "${ROOTFS_DIR}/root/mtlk/web" ]; then
 	cat << EOF > "${ROOTFS_DIR}/root/mtlk/web/fw_version.txt"
 ProjectName="WAP610N"
 FIRMWARE_VERSION="${CURR_VER} (git-${CURR_SHA} build ${CURR_BUILD})"
-ProjectFirmwareVersionDate="${CURR_VER} (${CURR_BRANCH} / git-${CURR_SHA} build ${CURR_BUILD}), $(date '+%b %d, %Y')"
+ProjectFirmwareVersionDate="${CURR_VER} (${CURR_BRANCH} / git-${CURR_SHA} build ${CURR_BUILD}), ${BUILD_DATE_SHORT}"
 EOF
 	cp -af "${ROOTFS_DIR}/root/mtlk/web/fw_version.txt" "${ROOTFS_DIR}/root/mtlk/etc/fw_version.txt" 2>/dev/null || true
 	mkdir -p "${ROOTFS_DIR}/root/mtlk/web/network" "${ROOTFS_DIR}/root/mtlk/web/wireless"

@@ -1,5 +1,12 @@
 name: Build Firmware (WAP610N)
 
+permissions:
+  contents: read
+
+concurrency:
+  group: wap610n-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [ master, main, testing ]
@@ -25,12 +32,17 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Run Fast Static & Unit Checks (dev-check)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tcl >/dev/null
+          ./devscripts/dev-check.sh
+
       - name: Cache wap610n-builder Docker Image
         id: cache-builder
         uses: actions/cache@v4
         with:
           path: /tmp/wap610n-builder.tar.gz
-          key: wap610n-builder-i386-${{ hashFiles('docker/Dockerfile', 'docker/build-builder.sh') }}
+          key: wap610n-builder-i386-${{ hashFiles('docker/Dockerfile', 'docker/build-builder.sh', 'docker/make-3.81.tar.bz2') }}
 
       - name: Load or Build wap610n-builder Container
         run: |
@@ -93,5 +105,5 @@ jobs:
             output/WAP610N_v*.bin
             output/ramdisk_2.6.16.img.lzma
             output/System.map
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14

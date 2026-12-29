@@ -203,6 +203,18 @@ if [ ! -r /mnt/jffs2/sys.conf ]; then
 	assert_rc "admin_pass_missing_rc" "1" "$RC"
 	assert_eq "admin_pass_missing_val" "" "$VAL"
 
+	printf 'AdminUserName = netadmin\n' > /tmp/sys.conf
+	VAL=$(wap_admin_user)
+	assert_eq "admin_user_custom" "netadmin" "$VAL"
+
+	printf '^AdminUserName = ops\n' > /tmp/sys.conf
+	VAL=$(wap_admin_user)
+	assert_eq "admin_user_caret" "ops" "$VAL"
+
+	printf 'HostName = WAP610N\n' > /tmp/sys.conf
+	VAL=$(wap_admin_user)
+	assert_eq "admin_user_default" "admin" "$VAL"
+
 	# Restore immediately after wap_admin_pass tests
 	if [ -n "$SYSCONF_BACKUP" ] && [ -f "$SYSCONF_BACKUP" ]; then
 		mv -f "$SYSCONF_BACKUP" /tmp/sys.conf
@@ -245,6 +257,21 @@ assert_rc "origin_post_port_mismatch_fail" "1" "$?"
 
 run_origin_check "POST" "192.168.1.245" "http://evil.example.com" "http://192.168.1.245/index.html"
 assert_rc "origin_takes_precedence_over_referer" "1" "$?"
+
+run_origin_check "POST" "192.168.1.245" "http://192.168.1.245:80" ""
+assert_rc "origin_post_default_port_80_match" "0" "$?"
+
+run_origin_check "POST" "192.168.1.245:80" "http://192.168.1.245" ""
+assert_rc "origin_post_host_port_80_match" "0" "$?"
+
+run_origin_check "POST" "192.168.1.245" "null" ""
+assert_rc "origin_post_null_reject" "1" "$?"
+
+run_origin_check "POST" "192.168.1.245" "http://192.168.1.245?evil=1" ""
+assert_rc "origin_post_query_reject" "1" "$?"
+
+run_origin_check "POST" "192.168.1.245" "http://192.168.1.245#frag" ""
+assert_rc "origin_post_frag_reject" "1" "$?"
 
 # ------------------------------------------------------------------
 # Summary

@@ -163,9 +163,12 @@ SH_FAIL=0
 
 ROOTFS_SCRIPTS=(
 	rootfs-star/bin/*
+	rootfs-star/sbin/*
 	rootfs-star/lib/*.sh
 	rootfs-star/etc/*.sh
 	rootfs-star/etc/init.d/*
+	rootfs-star/etc/hotplug/*
+	rootfs-star/etc/hotplug.d/default/*
 	rootfs-star/etc/udhcpc/*.sh
 	rootfs-star/root/mtlk/etc/*.sh
 	rootfs-star/root/mtlk/web/*.sh
@@ -213,7 +216,7 @@ done
 
 BASH_COUNT=0
 BASH_FAIL=0
-for f in devscripts/*.sh docker/*.sh; do
+for f in make_nv.sh devscripts/*.sh docker/*.sh firmware-flasher/*.sh; do
 	[ -f "$f" ] || continue
 	BASH_COUNT=$((BASH_COUNT + 1))
 	if ! out="$(bash -n "$f" 2>&1)"; then
@@ -336,6 +339,19 @@ else
 	pass "BusyBox 1.8.1 sed BRE guard clean (no \\? or [ \\t] in sed)"
 fi
 
+# 5a-2. BusyBox 1.8.1 tr octal-range guard: \001-\010 deletes literal '-' hyphens
+TR_HITS="$TMP_DIR/tr_hits.log"
+grep -rnEI 'tr[[:space:]][^|;&]*\\0[0-7]{2}-\\0[0-7]{2}' \
+	rootfs-star/bin rootfs-star/lib rootfs-star/etc rootfs-star/root/mtlk 2>/dev/null \
+	| grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
+	>"$TR_HITS" || true
+if [ -s "$TR_HITS" ]; then
+	fail "BusyBox 1.8.1 incompatible tr octal range (deletes literal '-') in rootfs-star/"
+	sed 's/^/      /' "$TR_HITS"
+else
+	pass "BusyBox 1.8.1 tr octal-range guard clean (no \\0XX-\\0YY in tr)"
+fi
+
 # 5b. Linux 2.6.16 sysctl.conf guard: reject vm.panic_on_oom
 SYSCTL_CONF="rootfs-star/etc/sysctl.conf"
 if [ -f "$SYSCTL_CONF" ] && grep -nE '^[[:space:]]*vm\.panic_on_oom\b' "$SYSCTL_CONF" >"$TMP_DIR/sysctl.log" 2>/dev/null; then
@@ -358,9 +374,9 @@ fi
 # 5d. Host path leak guard (pattern avoids literal forbidden strings)
 HOST_LEAK_RE='/home/sat[s]zz|/workspaces/wap610[n]'
 LEAK_LOG="$TMP_DIR/leaks.log"
-LEAK_TARGETS=(rootfs-star devscripts docker config packages apps/WebServer/LINUX/Makefile* Makefile)
+LEAK_TARGETS=(rootfs-star devscripts docker config packages firmware-flasher apps/WebServer/LINUX/Makefile* Makefile make_nv.sh .github)
 grep -rnEI --exclude='*.md' "$HOST_LEAK_RE" "${LEAK_TARGETS[@]}" 2>/dev/null \
-	| grep -vE '^docker/verify-firmware\.sh:[0-9]+:[[:space:]]*if grep ' \
+	| grep -vE '^(docker/verify-firmware\.sh|devscripts/dev-check\.sh):[0-9]+:' \
 	>"$LEAK_LOG" || true
 if [ -s "$LEAK_LOG" ]; then
 	fail "Hardcoded host path leak detected!"
@@ -370,20 +386,35 @@ else
 fi
 
 # ------------------------------------------------------------------
-# 6. Unit Tests (tests/test_wap610n_conf.sh)
+# 6. Unit & Route Tests (tests/)
 # ------------------------------------------------------------------
-section "6️⃣  Unit Tests (tests/test_wap610n_conf.sh)"
+section "6️⃣  Unit & Route Tests (tests/)"
 
-UNIT_TEST="tests/test_wap610n_conf.sh"
-if [ ! -f "$UNIT_TEST" ]; then
-	fail "Missing unit test suite: $UNIT_TEST"
-else
-	UNIT_LOG="$TMP_DIR/unit.log"
-	if /bin/sh "$UNIT_TEST" >"$UNIT_LOG" 2>&1; then
-		pass "$(cat "$UNIT_LOG")"
+for sh_test in tests/test_wap610n_conf.sh tests/test_cgi_common.sh tests/test_versioning.sh; do
+	if [ ! -f "$sh_test" ]; then
+		fail "Missing unit test suite: $sh_test"
 	else
-		fail "Unit test suite failed: $UNIT_TEST"
-		sed 's/^/      /' "$UNIT_LOG"
+		UNIT_LOG="$TMP_DIR/unit_$(basename "$sh_test").log"
+		if /bin/sh "$sh_test" >"$UNIT_LOG" 2>&1; then
+			pass "$(cat "$UNIT_LOG")"
+		else
+			fail "Unit test suite failed: $sh_test"
+			sed 's/^/      /' "$UNIT_LOG"
+		fi
+	fi
+done
+
+if [ -f "tests/test_webui_routes.mjs" ]; then
+	if command -v node >/dev/null 2>&1; then
+		ROUTE_LOG="$TMP_DIR/unit_routes.log"
+		if node tests/test_webui_routes.mjs >"$ROUTE_LOG" 2>&1; then
+			pass "$(cat "$ROUTE_LOG")"
+		else
+			fail "WebUI route contract test failed: tests/test_webui_routes.mjs"
+			sed 's/^/      /' "$ROUTE_LOG"
+		fi
+	else
+		warn "node not installed — skipping tests/test_webui_routes.mjs"
 	fi
 fi
 

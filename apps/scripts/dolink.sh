@@ -42,8 +42,8 @@ function lookfor()
 
 function link()
 {
-	ln -sf ${TOPDIR}/$1 ${TOPDIR}/$2
-	tst $? "link $1 <- $2"
+	ln -sf "../$1" "${TOPDIR}/$2"
+	tst $? "link ../$1 <- $2"
 }
 
 cd ${TOPDIR}

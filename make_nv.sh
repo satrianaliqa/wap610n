@@ -140,6 +140,13 @@ function build_webs()
 function pack_firmware()
 {
 	cd "${ROOTDIR}" || exit 1
+	if [ -x devscripts/build-webui.sh ]; then
+		devscripts/build-webui.sh --check 2>&1 | tee -a "$LOGFILE"
+		if [ $? -ne 0 ]; then
+			echo "ERROR: WebUI bundle drift detected (run ./devscripts/build-webui.sh)" | tee -a "$LOGFILE"
+			exit 1
+		fi
+	fi
 	devscripts/count_version.sh "${MODENAME}" 2>&1 | tee -a "$LOGFILE"
 	if [ $? -ne 0 ]; then
 		echo "Failed to compute firmware version" | tee -a "$LOGFILE"
@@ -191,6 +198,7 @@ function pack_firmware()
 ####################################
 LOGFILE="${ROOTDIR}/log.log"
 echo "" > "$LOGFILE"
+trap 'rm -f "$LOGFILE"' EXIT
 
 if [ ${NUM_OF_PARAMS} -eq 0 ] || [ ${NUM_OF_PARAMS} -gt 6 ]; then
 	display_usage ""
@@ -214,8 +222,9 @@ if [ $MAKE_CLEAN -eq 1 ]; then
 	APPS_PWD=$(pwd)
 	E_CROSS="${APPS_PWD}/../../tools/arm-uclibc-3.4.6" \
 	E_KERNEL="${APPS_PWD}/../../kernel/linux-2.6.16-star" \
-	make -f Makefile.MTLK link clean 2>&1 | tee -a "$LOGFILE"
+	make -f Makefile.MTLK clean 2>&1 | tee -a "$LOGFILE"
 	popd > /dev/null
+	rm -rf "${ROOTDIR}/apps/l" "${ROOTDIR}/rootfs"
 
 	if [ -f "${WEBSERVER_PATH}/LINUX/Makefile.STAR" ]; then
 		make -C "${WEBSERVER_PATH}/LINUX" -f Makefile.STAR clean 2>&1 | tee -a "$LOGFILE" || true

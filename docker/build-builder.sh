@@ -19,8 +19,13 @@ else
     exit 1
 fi
 
+CONTAINER_RUN=("$CONTAINER_CMD")
+if ! "$CONTAINER_CMD" info >/dev/null 2>&1 && command -v sudo >/dev/null 2>&1; then
+    CONTAINER_RUN=(sudo "$CONTAINER_CMD")
+fi
+
 cleanup_setup_container() {
-    sudo "$CONTAINER_CMD" rm -f "$SETUP_CONTAINER" 2>/dev/null || "$CONTAINER_CMD" rm -f "$SETUP_CONTAINER" 2>/dev/null || true
+    "${CONTAINER_RUN[@]}" rm -f "$SETUP_CONTAINER" 2>/dev/null || "$CONTAINER_CMD" rm -f "$SETUP_CONTAINER" 2>/dev/null || true
 }
 trap cleanup_setup_container EXIT
 
@@ -32,7 +37,7 @@ echo "=========================================================="
 cleanup_setup_container
 
 # Run setup in a privileged 32-bit container
-sudo "$CONTAINER_CMD" run --platform=linux/386 --name "$SETUP_CONTAINER" --privileged \
+"${CONTAINER_RUN[@]}" run --platform=linux/386 --name "$SETUP_CONTAINER" --privileged \
     -v "$DIR/make-3.81.tar.bz2:/tmp/make-3.81.tar.bz2:ro" \
     i386/debian:8 /bin/bash -c '
         set -e
@@ -81,7 +86,7 @@ sudo "$CONTAINER_CMD" run --platform=linux/386 --name "$SETUP_CONTAINER" --privi
     '
 
 echo "💾 Committing container to $IMAGE_NAME image..."
-sudo "$CONTAINER_CMD" commit \
+"${CONTAINER_RUN[@]}" commit \
     --change 'ENV DEBIAN_FRONTEND=noninteractive' \
     --change 'ENV LANG=en_US.UTF-8' \
     --change 'ENV LC_ALL=en_US.UTF-8' \

@@ -16,6 +16,11 @@ else
     exit 1
 fi
 
+CONTAINER_RUN="$CONTAINER_CMD"
+if ! $CONTAINER_CMD info >/dev/null 2>&1 && command -v sudo >/dev/null 2>&1; then
+    CONTAINER_RUN="sudo $CONTAINER_CMD"
+fi
+
 echo "=========================================================="
 echo " 🔨 Ensuring wap610n-builder container image..."
 echo "=========================================================="
@@ -66,7 +71,7 @@ while IFS='=' read -r ev _; do
     esac
 done < <(env)
 
-sudo $CONTAINER_CMD run --rm \
+$CONTAINER_RUN run --rm \
     --privileged \
     -e TARGET_NAME="$TARGET_NAME" \
     -e CURRENT_UID="$CURRENT_UID" \

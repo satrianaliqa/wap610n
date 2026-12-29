@@ -256,7 +256,7 @@ function pStatus(){
     ['Conntrack / DMZ',esc((rt.conntrack_count||0)+' sessions | DMZ: '+(rt.dmz_ip||'Off')),'m']
   ],wanBtns):'';
   const clRows=cl.length?cl.map((c,i)=>`<tr><td>${i+1}</td><td>${esc(c.name||'-')}</td><td class="m">${esc(c.mac)}</td><td class="m">${esc(c.ip||'-')}</td><td><span class="u${c.iface==='LAN'?' w':''}">${esc(c.iface)}</span></td><td><button type="button" class="t s" onclick="sendWol('${esc(c.mac)}')">WoL</button></td></tr>`).join(''):`<tr><td colspan="6" class="sub">No external bridge clients recorded yet.</td></tr>`;
-  const clCard=`<div class="p"><h2>Connected Clients (br0)<button class="t s" onclick="getJ('/api/clients.json').then(d=>{S.cl=d.clients||[];ren();msg('Refreshed')})">Refresh</button></h2><table><thead><tr><th>#</th><th>Name</th><th>MAC Address</th><th>IPv4</th><th>Iface</th><th></th></tr></thead><tbody>${clRows}</tbody></table></div>`;
+  const clCard=`<div class="p"><h2>Connected Clients (br0)<button class="t s" onclick="getJ('/api/clients.json').then(d=>{S.cl=d.clients||[];ren();msg('Refreshed')}).catch(e=>msg(e.message))">Refresh</button></h2><table><thead><tr><th>#</th><th>Name</th><th>MAC Address</th><th>IPv4</th><th>Iface</th><th></th></tr></thead><tbody>${clRows}</tbody></table></div>`;
   const al=dh.active_leases||[];
   const lsCard=(dh.enabled==='1'||al.length)?`<div class="p"><h2>Active DHCP Leases<small class="sub">${al.length} active</small></h2><table><thead><tr><th>MAC Address</th><th>Assigned IPv4</th><th>Expires In</th></tr></thead><tbody>${al.length?al.map(x=>`<tr><td class="m">${esc(x.mac)}</td><td class="m">${esc(x.ip)}</td><td class="m">${esc(x.expires)}</td></tr>`).join(''):'<tr><td colspan="3" class="sub">No active dynamic leases.</td></tr>'}</tbody></table></div>`:'';
   return `<div class="g">${apCard}${netCard}${wifiCard}${svcCard}</div>${wanCard}${clCard}${lsCard}`;
@@ -466,6 +466,9 @@ function pWireless(){
     <label class="s-wep">WEP Key Length</label><select class="s-wep" name="WEPKeyLength">${opt([['64','64-bit (10 hex)'],['128','128-bit (26 hex)']],cf.wep_key_len||'64')}</select>
     <label class="s-wep">WEP Auth / Tx</label><div class="r s-wep"><select name="WEPAuth">${opt([['3','Auto'],['1','Open'],['2','Shared']],cf.wep_auth||'3')}</select><select name="defaultWEPKey">${opt([['0','Key 1'],['1','Key 2'],['2','Key 3'],['3','Key 4']],cf.wep_tx_idx||'0')}</select></div>
     <label class="s-wep">WEP Key 1</label><input class="s-wep" name="WEPKey0" maxlength="32" value="${esc((cf.wep_key0||'').replace(/^0[xX]/,''))}">
+    <label class="s-wep">WEP Key 2</label><input class="s-wep" name="WEPKey1" maxlength="32" value="${esc((cf.wep_key1||'').replace(/^0[xX]/,''))}">
+    <label class="s-wep">WEP Key 3</label><input class="s-wep" name="WEPKey2" maxlength="32" value="${esc((cf.wep_key2||'').replace(/^0[xX]/,''))}">
+    <label class="s-wep">WEP Key 4</label><input class="s-wep" name="WEPKey3" maxlength="32" value="${esc((cf.wep_key3||'').replace(/^0[xX]/,''))}">
     <label class="s-ent">Enterprise / Enc</label><div class="r s-ent"><select name="WPAEnterpriseMode">${opt([['2','WPA2'],['3','Mixed'],['1','WPA']],cf.wpa_ent_mode||'2')}</select><select name="WPAEnterpriseEncryption">${opt([['1','AES'],['2','TKIP/AES'],['0','TKIP']],cf.wpa_ent_enc||'1')}</select></div>
     <label class="s-ent">RADIUS IP / Port</label><div class="r s-ent"><input name="WPARadiusIP" value="${esc(cf.wpa_rad_ip||'')}"><input name="WPARadiusPort" type="number" min="1" max="65535" value="${esc(cf.wpa_rad_port||'1812')}"></div>
     <label class="s-ent">RADIUS Secret</label><input class="s-ent" type="password" name="WPARadiusKey" maxlength="63" value="${esc(cf.wpa_rad_key||'')}">
@@ -513,9 +516,10 @@ function saveWireless(e){
   e.preventDefault();
   const f=e.target,cf=S.cf,sm=f.securityMode.value,ssid=f.submit_ESSID.value;
   if(!ssid||ssid.length>32)return msg('SSID must be 1-32 chars');
-  let k0=f.WEPKey0.value.trim().replace(/^0[xX]/,'');
+  const wepIdx=parseInt(f.defaultWEPKey.value,10)||0;
+  const wepKeys=[0,1,2,3].map(i=>f['WEPKey'+i]?f['WEPKey'+i].value.trim().replace(/^0[xX]/,''):'');
   if(sm==='3'){const psk=f.WPAPSK.value;if(!(psk.length>=8&&psk.length<=63)&&!/^[0-9A-Fa-f]{64}$/.test(psk))return msg('WPA Passphrase must be 8-63 chars or 64 hex');}
-  else if(sm==='2'){const kl=f.WEPKeyLength.value,ok=(kl==='128')?(/^[0-9A-Fa-f]{26}$/.test(k0)||k0.length===13):(/^[0-9A-Fa-f]{10}$/.test(k0)||k0.length===5);if(!ok)return msg('Invalid WEP Key 1');}
+  else if(sm==='2'){const kl=f.WEPKeyLength.value,isValidWep=k=>(kl==='128')?(/^[0-9A-Fa-f]{26}$/.test(k)||k.length===13):(/^[0-9A-Fa-f]{10}$/.test(k)||k.length===5);if(!isValidWep(wepKeys[wepIdx]))return msg('Invalid WEP Key '+(wepIdx+1));for(let i=0;i<4;i++){if(wepKeys[i]&&!isValidWep(wepKeys[i]))return msg('Invalid WEP Key '+(i+1));}}
   else if(sm==='4'&&!isIp(f.WPARadiusIP.value.trim()))return msg('Invalid RADIUS IP');
   const params={
     nowMode:cf.network_type==='0'?'stationMode':'apMode',submit_ESSID:ssid,frequencyBand:f.frequencyBand.value,country:f.country.value,
@@ -524,7 +528,7 @@ function saveWireless(e){
   if(sm==='3'){
     params.WPAPersonalMode=f.WPAPersonalMode.value;params.WPAPersonalEncryption=f.WPAPersonalEncryption.value;params.WPAPSK=f.WPAPSK.value;
   }else if(sm==='2'){
-    params.WEPKeyLength=f.WEPKeyLength.value;params.WEPAuth=f.WEPAuth.value;params.defaultWEPKey=f.defaultWEPKey.value;params.WEPKey0=k0;
+    params.WEPKeyLength=f.WEPKeyLength.value;params.WEPAuth=f.WEPAuth.value;params.defaultWEPKey=String(wepIdx);params.WEPKey0=wepKeys[0];params.WEPKey1=wepKeys[1];params.WEPKey2=wepKeys[2];params.WEPKey3=wepKeys[3];
   }else if(sm==='4'){
     params.WPAEnterpriseMode=f.WPAEnterpriseMode.value;params.WPAEnterpriseEncryption=f.WPAEnterpriseEncryption.value;
     params.WPARadiusIP=f.WPARadiusIP.value.trim();params.WPARadiusPort=f.WPARadiusPort.value;params.WPARadiusKey=f.WPARadiusKey.value;params.RadiusReKeyInterval=f.RadiusReKeyInterval.value;

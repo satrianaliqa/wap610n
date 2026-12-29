@@ -24,7 +24,8 @@ Checklist pengembangan dan stabilisasi firmware yang tersinkronisasi dengan bran
 | **Phase 5** | Deep Full-Stack Firmware Stabilization (`ST-01..26`) | 26 | 26 | Done & Live-HW Verified |
 | **Phase 6** | Live-HW Swarm Bug Hunt (`de432a22`, `a813ee50`, `d619dca9`) | 3 | 3 | Done (47 files, Verifier PASS) |
 | **Phase 7** | Code Structure & DX Refactor (`STB-01..04`, `DX-01..02`) | 6 | 6 | Done (29 files, `make dev-check` PASS) |
-| **Total** | | **67** | **71** | |
+| **Phase 8** | Full-Stack Low-Level Bug Hunt & Hardening (Kernel/C89/Runtime/QA) | 4 | 4 | Done on `testing` (CI + Live SSH Verify) |
+| **Total** | | **71** | **75** | |
 
 ---
 
@@ -126,3 +127,14 @@ Panduan lengkap recovery tanpa UART (U-Boot power-on reset), via UART `38400 8N1
 - [ ] **OPT-01** (`DEV-B1`) Opsi compile-time `ENABLE_HNAP=0` di `apps/WebServer/LINUX/Makefile` & evaluasi pelepasan `libexpat.so.1.5.2` (~175 KB SDRAM) bila HNAP tidak dipakai.
 - [ ] **OPT-02** (`DEV-B2`) Pangkas file `.asp` & gambar OEM lama (~320 KB) setelah 100% fitur diverifikasi di SPA `index.html`.
 - [ ] **OPT-03** (`HW-W6`) Pangkas `ProgModel_*.bin` board lain setelah nama file aktual `HWTYPE=B5` terkonfirmasi dari `dmesg` fisik (~1.0 MB SDRAM tambahan).
+
+---
+
+## Phase 8 — Full-Stack Low-Level Bug Hunt, Security & Engineering Hardening
+
+Empat audit paralel menyeluruh terhadap seluruh subsistem kode sumber (`kernel/drivers/native C`, `WebServer C89`, `runtime/shell/CGI/Tcl`, `build/WebUI/QA/CI`), diselesaikan dalam 4 commit terstruktur pada branch `testing`:
+
+- [x] **P8-01** *(Kernel, Drivers & Native C — `4b0a03d1`, 17 file)*: hapus raw unlocked NOR flash read di `arch_idle()`; buat `str9100_read_counter()` IRQ/rollover-safe & clamp flash map `SZ_8M` → `SZ_4M`; perbaiki timeout/write-buffer abort-reset AMD CFI (`cfi_cmdset_0002.c`); fix W1C `=` di `star_gpio.h`/`star_intc.h`/`star_gsw.h`; fix `str9100_gpio.c` IRQ handler & dead `ret < 0`; tambah `star_gsw_mdio_lock` + filter PHY `0xFFFF` di `star_gsw_phy.c`; fix TX skb free/bounds/ARL polling/non-destructive `/proc/str9100/gsw` di `star_gsw.c`; fix `gpioDevice.c` `gpio_init()`, LED guard, & debouncing 70ms; fix `mini_nat.c` filter-before-nat + flock; skip identical NOR writes di `set_env_param.c`; fix `crc.c`, `force_ethpc_renew_ip.c`, & `hnap_wps_status_monitor.c`.
+- [x] **P8-02** *(GoAhead WebServer C89 — `57eb254c`, 23 file)*: enforce `POST`-only CSRF (405) pada seluruh `/goform/*` mutatif (kecuali allowlist read-only); perbaiki `websVerifyUploadAuth()`, monotonic clock di `webs.c`/`websuemf.c`/`cgi.c`; `O_NOFOLLOW` + `mkstemp` + `fstat` `S_ISREG` + `websCloseInheritedFds()`; hapus buffer overflow 2-byte di `upldform.c` & 256 KB flush di `hnap_config_metalink.c`; validasi ketat di `wireless.c`, `wps.c`, `net_forms.c`; escaping UTF-8 + single static buffer 8 KB (hemat 32 KB BSS) di `api_json.c`; drop unused `um.o`/`umui.o`/`mt_task.o` di `LINUX/Makefile`.
+- [x] **P8-03** *(Runtime, Shell, CGI & Tcl — `91728b85`, 34 file)*: perbaiki bug P0 BusyBox 1.8.1 `tr` octal-range (yang menghapus seluruh karakter `-` dari SSH keys, `rc.local`, dan JSON!); perbaiki crash top-level Tcl `mtlk_wps_cmd.tcl:144` & `config_lock` + direct `wlan0.conf` read; perbaiki `dhcp.sh` empty `auto_network_type` wipe & `handle_quick_setup` validation order; tambah `wap_admin_user()` + lazy `wap_admin_pass()` + 401 di semua CGI; hapus `dump_firmware.cgi`; default `Telnet_Enabled=0`; atomic `ln -s` locks di `config_lock.sh`/`WPS_PBC.sh`/`timesync.sh`/`sshj_tunnel.sh`; harden `init_security.sh`, `config_{mount,umount}.sh`, `router_apply.sh`, `wan_udhcpc.sh`, `ddns_updater.sh`, `net_watchdog.sh`, `mtlk_init_*.sh`, `nettest`, `curl` (cross-host auth strip), & `flashdump`.
+- [x] **P8-04** *(Build, WebUI, QA, Tests & CI)*: sync `lib/` (exclude compiled libs) di `net-ver-mkrootfs.sh` & single version source `output/.config_WAP610N` + `SOURCE_DATE_EPOCH`; fix `make_nv.sh`/`dolink.sh`/`Makefile.MTLK`/`.gitignore`; untrack `apps/busybox-1.8.1/.config`; fix `02-status-quick.js` `.catch` & `04-wireless.js` 4 WEP keys; non-sudo container auto-detect + `tr` octal-range guard + `build-webui.sh --check` di `verify-firmware.sh` & `dev-check.sh`; tambah `tests/test_cgi_common.sh`, `tests/test_versioning.sh`, & `tests/test_webui_routes.mjs`; harden `.github/workflows/compile.yml` (`permissions`, `concurrency`, `tcl` + `dev-check`, `make-3.81.tar.bz2` cache key, `if-no-files-found: error`).

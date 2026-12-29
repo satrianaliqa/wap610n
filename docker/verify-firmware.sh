@@ -31,14 +31,22 @@ else
     RAMDISK_LZMA=""
 fi
 
-# Detect container runtime
+# Detect container runtime (only required for Stage 4 ramdisk loop-mount audit)
+CONTAINER_CMD=""
+CONTAINER_RUN=()
 if command -v docker >/dev/null 2>&1; then
     CONTAINER_CMD="docker"
 elif command -v podman >/dev/null 2>&1; then
     CONTAINER_CMD="podman"
-else
-    echo "❌ ERROR: Neither docker nor podman found in PATH"
-    exit 1
+fi
+if [ -n "$CONTAINER_CMD" ]; then
+    if "$CONTAINER_CMD" info >/dev/null 2>&1; then
+        CONTAINER_RUN=("$CONTAINER_CMD")
+    elif command -v sudo >/dev/null 2>&1; then
+        CONTAINER_RUN=(sudo "$CONTAINER_CMD")
+    else
+        CONTAINER_RUN=("$CONTAINER_CMD")
+    fi
 fi
 
 echo ""
@@ -142,8 +150,11 @@ fi
 echo "4. Pengecekan Integritas Isi RootFS (Ramdisk): "
 if [ -z "$RAMDISK_LZMA" ] || [ ! -f "$RAMDISK_LZMA" ]; then
     echo "   - Ramdisk LZMA sibling tidak tersedia untuk $BIN_PATH — melewati audit loop mount."
+elif [ -z "$CONTAINER_CMD" ]; then
+    echo "   - ❌ ERROR: docker/podman dibutuhkan untuk audit loop mount $RAMDISK_LZMA"
+    exit 1
 else
-sudo $CONTAINER_CMD run --rm --privileged \
+"${CONTAINER_RUN[@]}" run --rm --privileged \
     -v "$(dirname "$RAMDISK_LZMA"):/output:z" \
     wap610n-builder /bin/bash -c "
         set -e
@@ -315,7 +326,7 @@ sudo $CONTAINER_CMD run --rm --privileged \
 
         # Shell syntax check of scripts as actually packaged in the ramdisk
         RD_SH_OK=1
-        for s in /tmp/mnt_chk/bin/* /tmp/mnt_chk/sbin/hotplug /tmp/mnt_chk/lib/*.sh /tmp/mnt_chk/etc/*.sh /tmp/mnt_chk/etc/hotplug/* /tmp/mnt_chk/etc/hotplug.d/default/* /tmp/mnt_chk/etc/udhcpc/* /tmp/mnt_chk/root/mtlk/etc/*.sh /tmp/mnt_chk/root/mtlk/web/*.sh /tmp/mnt_chk/root/mtlk/web/cgi-bin/*.cgi; do
+        for s in /tmp/mnt_chk/bin/* /tmp/mnt_chk/sbin/hotplug /tmp/mnt_chk/lib/*.sh /tmp/mnt_chk/etc/*.sh /tmp/mnt_chk/etc/hotplug/* /tmp/mnt_chk/etc/hotplug.d/default/* /tmp/mnt_chk/etc/udhcpc/* /tmp/mnt_chk/root/mtlk/etc/*.sh /tmp/mnt_chk/root/mtlk/web/*.sh /tmp/mnt_chk/root/mtlk/web/cgi-bin/*.cgi /tmp/mnt_chk/root/mtlk/web/cgi-bin/lib/*.sh; do
             [ -f \"\$s\" ] || continue
             case \"\$(head -c 64 \"\$s\" 2>/dev/null | tr -d '\\0' | head -n 1)\" in
                 *bin/sh*)
@@ -339,15 +350,23 @@ sudo $CONTAINER_CMD run --rm --privileged \
         fi
 
         # BusyBox 1.8.1 sed BRE compatibility guard (reject GNU \\? and bracket [ \\t] in sed)
-        if grep -rnE 'sed[[:space:]].*(\\\\\\?|\\[\\^?[^]]*\\\\t)' /tmp/mnt_chk/bin /tmp/mnt_chk/lib /tmp/mnt_chk/etc /tmp/mnt_chk/root/mtlk 2>/dev/null; then
+        if grep -rnE 'sed[[:space:]].*(\\\\\\?|\\[\\^?[^]]*\\\\t)' /tmp/mnt_chk/bin /tmp/mnt_chk/lib /tmp/mnt_chk/etc /tmp/mnt_chk/root/mtlk 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
             echo '   - BusyBox 1.8.1 sed guard      : ❌ TERDETEKSI GNU regex \\? atau [ \\t] pada sed!'
             exit 1
         else
             echo '   - BusyBox 1.8.1 sed guard      : ✅ BERSIH (No GNU \\? or [ \\t] in sed)'
         fi
 
+        # BusyBox 1.8.1 tr octal-range guard (\\001-\\010 deletes literal hyphens)
+        if grep -rnE 'tr[[:space:]][^|;&]*\\\\0[0-7]{2}-\\\\0[0-7]{2}' /tmp/mnt_chk/bin /tmp/mnt_chk/lib /tmp/mnt_chk/etc /tmp/mnt_chk/root/mtlk 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
+            echo '   - BusyBox 1.8.1 tr range guard : ❌ TERDETEKSI octal range di tr (menghapus hyphen)!'
+            exit 1
+        else
+            echo '   - BusyBox 1.8.1 tr range guard : ✅ BERSIH (No octal range in tr)'
+        fi
+
         # Host-path leak check inside ramdisk scripts & configs
-        if grep -rnE '/home/satszz|/workspaces/wap610n' /tmp/mnt_chk/etc /tmp/mnt_chk/lib /tmp/mnt_chk/root/mtlk/etc /tmp/mnt_chk/root/mtlk/web /tmp/mnt_chk/bin 2>/dev/null; then
+        if grep -rnE '/home/sat[s]zz|/workspaces/wap610[n]' /tmp/mnt_chk/etc /tmp/mnt_chk/lib /tmp/mnt_chk/root/mtlk/etc /tmp/mnt_chk/root/mtlk/web /tmp/mnt_chk/bin 2>/dev/null; then
             echo '   - Host Path Leak Check          : ❌ TERDETEKSI hardcoded host path!'
             exit 1
         else
@@ -366,7 +385,7 @@ fi
 # 5. Check Critical Shell Scripts Syntax & BusyBox 1.8.1 / 2.6.16 Source Guards
 echo -n "5. Pengecekan Sintaks Seluruh Skrip Shell Kritis: "
 SCRIPTS_OK=1
-for s in "$ROOT_DIR"/rootfs-star/bin/* "$ROOT_DIR"/rootfs-star/sbin/hotplug "$ROOT_DIR"/rootfs-star/lib/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/hotplug/* "$ROOT_DIR"/rootfs-star/etc/hotplug.d/default/* "$ROOT_DIR"/rootfs-star/etc/udhcpc/* "$ROOT_DIR"/rootfs-star/root/mtlk/web/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/web/cgi-bin/*.cgi; do
+for s in "$ROOT_DIR"/rootfs-star/bin/* "$ROOT_DIR"/rootfs-star/sbin/hotplug "$ROOT_DIR"/rootfs-star/lib/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/*.sh "$ROOT_DIR"/rootfs-star/etc/hotplug/* "$ROOT_DIR"/rootfs-star/etc/hotplug.d/default/* "$ROOT_DIR"/rootfs-star/etc/udhcpc/* "$ROOT_DIR"/rootfs-star/root/mtlk/web/*.sh "$ROOT_DIR"/rootfs-star/root/mtlk/web/cgi-bin/*.cgi "$ROOT_DIR"/rootfs-star/root/mtlk/web/cgi-bin/lib/*.sh; do
     if [ -f "$s" ]; then
         FIRST_LINE=$(head -c 64 "$s" 2>/dev/null | tr -d '\0' | head -n 1)
         case "$FIRST_LINE" in
@@ -385,9 +404,19 @@ for s in "$ROOT_DIR"/rootfs-star/bin/* "$ROOT_DIR"/rootfs-star/sbin/hotplug "$RO
         esac
     fi
 done
-if grep -rnE 'sed[[:space:]].*(\\\?|\[\^?[^]]*\\t)' "$ROOT_DIR"/rootfs-star/bin "$ROOT_DIR"/rootfs-star/lib "$ROOT_DIR"/rootfs-star/etc "$ROOT_DIR"/rootfs-star/root/mtlk 2>/dev/null; then
+if grep -rnE 'sed[[:space:]].*(\\\?|\[\^?[^]]*\\t)' "$ROOT_DIR"/rootfs-star/bin "$ROOT_DIR"/rootfs-star/lib "$ROOT_DIR"/rootfs-star/etc "$ROOT_DIR"/rootfs-star/root/mtlk 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
     echo "❌ ERROR: BusyBox 1.8.1 incompatible sed pattern (\\? or [ \\t]) detected in rootfs-star!"
     SCRIPTS_OK=0
+fi
+if grep -rnE 'tr[[:space:]][^|;&]*\\0[0-7]{2}-\\0[0-7]{2}' "$ROOT_DIR"/rootfs-star/bin "$ROOT_DIR"/rootfs-star/lib "$ROOT_DIR"/rootfs-star/etc "$ROOT_DIR"/rootfs-star/root/mtlk 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
+    echo "❌ ERROR: BusyBox 1.8.1 incompatible tr octal range detected in rootfs-star!"
+    SCRIPTS_OK=0
+fi
+if [ -x "$ROOT_DIR/devscripts/build-webui.sh" ]; then
+    if ! bash "$ROOT_DIR/devscripts/build-webui.sh" --check >/dev/null 2>&1; then
+        echo "❌ ERROR: WebUI bundle drift detected (run ./devscripts/build-webui.sh)"
+        SCRIPTS_OK=0
+    fi
 fi
 if [ -f "$ROOT_DIR/rootfs-star/etc/sysctl.conf" ] && grep -qE '^[[:space:]]*vm\.panic_on_oom[[:space:]]*=' "$ROOT_DIR/rootfs-star/etc/sysctl.conf"; then
     echo "❌ ERROR: Invalid Linux 2.6.16 sysctl key vm.panic_on_oom in rootfs-star/etc/sysctl.conf!"

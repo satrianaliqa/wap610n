@@ -80,6 +80,12 @@ VER_STR="${FIRMWARE_VERSION} (${GIT_BRANCH} / git-${GIT_SHA} build ${BUILD})"
 VER_FILENAME="${ProjectName}_v${FIRMWARE_VERSION}_b${BUILD}_${GIT_SHA}.bin"
 echo "Current version: ${VER_STR}"
 
+if [ -n "${SOURCE_DATE_EPOCH:-}" ] && [ "${SOURCE_DATE_EPOCH}" -gt 0 ] 2>/dev/null; then
+	VER_DATE=$(date -u -d "@${SOURCE_DATE_EPOCH}" +'%b %e, %Y' 2>/dev/null || date -u +'%b %e, %Y')
+else
+	VER_DATE=$(date -u +'%b %e, %Y')
+fi
+
 # Write generated build state into output/.config_${MODENAME} (never into config/)
 mkdir -p "${ROOTDIR}/output"
 cat > "${ENV_CONF}" << EOF
@@ -92,5 +98,5 @@ BUILD_GIT_SHA="${GIT_SHA}"
 BUILD_GIT_BRANCH="${GIT_BRANCH}"
 FIRMWARE_VERSION="${FIRMWARE_VERSION}"
 FIRMWARE_FILENAME="${VER_FILENAME}"
-ProjectFirmwareVersionDate="${VER_STR}, $(date +'%b %e, %Y')"
+ProjectFirmwareVersionDate="${VER_STR}, ${VER_DATE}"
 EOF

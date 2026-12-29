@@ -16,14 +16,14 @@ CONF:
 	if [ -f ".config" ] ; then  mv -f .config .config.BAKUP ; fi
 	cat .config.MTLK | grep -v CONFIG_PREFIX >  .config
 	echo "" >> .config
-	echo CONFIG_PREFIX=\"$(E_DEST)\" >> .config
+	echo CONFIG_PREFIX=\"../../rootfs\" >> .config
 	cat Makefile | sed "s/O2/Os/g" > Makefile.size
 	yes "" | $(MAKE) -f Makefile.size oldconfig
 	# TODO
 COMP:
 	$(MAKE) -f Makefile.size v=1 all
 CLEAN:
-	$(MAKE) v=1 clean -f  Makefile.size
+	if [ -f "Makefile.size" ]; then $(MAKE) v=1 clean -f Makefile.size; fi
 
 .PHONY: CONF COMP CLEAN INSTALL STRIP FORCE
 
