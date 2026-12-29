@@ -1,0 +1,107 @@
+name: Build wpkg Packages (WAP610N)
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wap610n-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [ master, main, testing ]
+    paths:
+      - 'packages/repo/**'
+      - 'apps/mtlk_vb_upnpd/**'
+      - '.github/workflows/packages.yml'
+  workflow_dispatch:
+
+jobs:
+  build-packages:
+    name: Build & Publish wpkg Repository
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Cache wap610n-builder Docker Image
+        id: cache-builder
+        uses: actions/cache@v4
+        with:
+          path: /tmp/wap610n-builder.tar.gz
+          key: wap610n-builder-i386-${{ hashFiles('docker/Dockerfile', 'docker/build-builder.sh', 'docker/make-3.81.tar.bz2') }}
+
+      - name: Load or Build wap610n-builder Container
+        run: |
+          if [ -f /tmp/wap610n-builder.tar.gz ]; then
+            echo "Loading cached wap610n-builder image..."
+            docker load -i /tmp/wap610n-builder.tar.gz
+          else
+            ./docker/build-builder.sh
+            docker save wap610n-builder | gzip > /tmp/wap610n-builder.tar.gz
+          fi
+
+      - name: Cache Upstream Package Tarballs
+        uses: actions/cache@v4
+        with:
+          path: /tmp/wpkg-src
+          key: wap610n-wpkg-src-${{ hashFiles('packages/repo/*/recipe.sh') }}
+          restore-keys: wap610n-wpkg-src-
+
+      - name: Pre-fetch Upstream Package Tarballs (Ubuntu TLS)
+        run: |
+          mkdir -p /tmp/wpkg-src
+          for recipe in packages/repo/*/recipe.sh; do
+            [ -f "$recipe" ] || continue
+            SRC_CACHE=/tmp/wpkg-src FETCH_ONLY=1 bash "$recipe" || true
+          done
+          ls -lh /tmp/wpkg-src
+
+      - name: Build All wpkg Packages in 32-bit Container
+        run: |
+          mkdir -p output/packages /tmp/wpkg-src
+          docker run --rm \
+            -v ${{ github.workspace }}:/workspace \
+            -v /tmp/wpkg-src:/tmp/wpkg-src \
+            -w /workspace \
+            wap610n-builder bash /workspace/packages/repo/build-all.sh
+
+      - name: Verify Package Archives & Index
+        run: |
+          set -e
+          test -s output/packages/PACKAGES.index
+          grep -q '^Package:' output/packages/PACKAGES.index
+          COUNT=0
+          for wpk in output/packages/*.wpk; do
+            test -f "$wpk"
+            tar -tzf "$wpk" | grep -q '^CONTROL$'
+            tar -tzf "$wpk" | grep -q '^data\.tar\.gz$'
+            COUNT=$((COUNT + 1))
+          done
+          echo "Verified ${COUNT} .wpk package(s)."
+          cat output/packages/PACKAGES.index
+
+      - name: Upload Package Repo Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WAP610N-Packages-${{ github.sha }}
+          path: output/packages/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish to GitHub Release packages-v1
+        if: github.event_name == 'workflow_dispatch' || github.ref_name == 'testing' || github.ref_name == 'main' || github.ref_name == 'master'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          if ! gh release view packages-v1 >/dev/null 2>&1; then
+            gh release create packages-v1 \
+              --title "WAP610N wpkg Package Repository (ARMv4 / uClibc)" \
+              --notes "Auto-built .wpk packages and PACKAGES.index for the WAP610N wpkg package manager." \
+              --prerelease \
+              output/packages/*
+          else
+            gh release upload packages-v1 --clobber output/packages/*
+          fi

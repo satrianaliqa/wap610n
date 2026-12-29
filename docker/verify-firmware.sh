@@ -203,11 +203,11 @@ else
             ALL_EXPORTS=\"\$SSL_EXPORTS
 \$LIBC_EXPORTS\"
             SSL_ABI_OK=1
-            for bin in /tmp/mnt_chk/root/mtlk/etc/wsccmd /tmp/mnt_chk/root/mtlk/etc/wpa_supplicant /tmp/mnt_chk/root/mtlk/etc/wpa_passphrase; do
+            for bin in /tmp/mnt_chk/lib/libcrypto.so.0.9.8 /tmp/mnt_chk/lib/libssl.so.0.9.8 /tmp/mnt_chk/root/mtlk/etc/wsccmd /tmp/mnt_chk/root/mtlk/etc/wpa_supplicant /tmp/mnt_chk/root/mtlk/etc/wpa_passphrase; do
                 [ -f \"\$bin\" ] || continue
                 for sym in \$(readelf -Ws --dyn-syms \"\$bin\" 2>/dev/null | awk '\$7 == \"UND\" && \$8 != \"\" {print \$8}' | sed 's/@.*//' | sort -u); do
                     case \"\$sym\" in
-                        _Jv_RegisterClasses|__register_frame_info|__deregister_frame_info) continue ;;
+                        _Jv_RegisterClasses|__register_frame_info|__deregister_frame_info|__cxa_finalize|_GLOBAL_OFFSET_TABLE_) continue ;;
                     esac
                     if ! printf '%s\n' \"\$ALL_EXPORTS\" | grep -qxF \"\$sym\"; then
                         echo \"   ❌ Missing symbol \$sym required by \${bin#/tmp/mnt_chk}\"
@@ -305,9 +305,11 @@ else
             echo '   - Linux 2.6.16 sysctl.conf Check: ✅ VALID (2.6.16-compatible keys)'
         fi
 
-        # Verify custom packages, kernel modules, and CGI executable bits
-        if [ ! -x /tmp/mnt_chk/sbin/mini-nat ] || [ ! -f /tmp/mnt_chk/root/mtlk/etc/gpio.ko ] || [ ! -f /tmp/mnt_chk/root/mtlk/driver/mtlk.ko ]; then
-            echo '   - Core Modules & mini-nat       : ❌ HILANG (/sbin/mini-nat, gpio.ko, atau mtlk.ko)!'
+        # Verify custom packages, kernel modules, wpkg/tlsget, /opt symlink, and CGI executable bits
+        if [ ! -x /tmp/mnt_chk/sbin/mini-nat ] || [ ! -x /tmp/mnt_chk/usr/bin/tlsget ] || \
+           [ ! -x /tmp/mnt_chk/bin/wpkg ] || [ ! -L /tmp/mnt_chk/opt ] || \
+           [ ! -f /tmp/mnt_chk/root/mtlk/etc/gpio.ko ] || [ ! -f /tmp/mnt_chk/root/mtlk/driver/mtlk.ko ]; then
+            echo '   - Core Modules, mini-nat, wpkg  : ❌ HILANG (mini-nat, tlsget, wpkg, /opt, gpio.ko, atau mtlk.ko)!'
             exit 1
         fi
         CGI_EXEC_OK=1
@@ -342,18 +344,24 @@ else
             echo '   - Ramdisk Symlink Integrity     : ✅ VALID (No broken symlinks)'
         fi
 
-        # Packaging regression: WAP610N customizations must survive wlan.tar.gz / VB overwrite
+        # Packaging regression: WAP610N customizations must survive overlay and legacy ASP UI stays removed
         PKG_OK=1
         grep -qF '/etc/sysctl.conf' /tmp/mnt_chk/root/mtlk/etc/mtlk_init.sh || PKG_OK=0
         grep -qF 'vm.min_free_kbytes' /tmp/mnt_chk/etc/sysctl.conf || PKG_OK=0
         grep -qF 'echo 1 > /dev/led0' /tmp/mnt_chk/root/mtlk/etc/mtlk_init.sh || PKG_OK=0
-        grep -qF 'Access Point Information' /tmp/mnt_chk/root/mtlk/web/status/device_status.asp || PKG_OK=0
-        grep -qF 'objectDisplay(\"freqBand\", value)' /tmp/mnt_chk/root/mtlk/web/station/wireless_basic.asp || PKG_OK=0
+        grep -qF 'pWireless' /tmp/mnt_chk/root/mtlk/web/index.html || PKG_OK=0
+        grep -qF 'pPackages' /tmp/mnt_chk/root/mtlk/web/index.html || PKG_OK=0
         [ -f /tmp/mnt_chk/root/mtlk/etc/mtlk_init_platform.sh ] || PKG_OK=0
+        for legdir in station admin status wireless network; do
+            if [ -d \"/tmp/mnt_chk/root/mtlk/web/\$legdir\" ]; then
+                echo \"   ❌ Legacy ASP directory still present: /root/mtlk/web/\$legdir\"
+                PKG_OK=0
+            fi
+        done
         if [ \$PKG_OK -eq 1 ]; then
-            echo '   - WAP610N Customizations (pkg)  : ✅ UTUH (sysctl, LED, AP UI, 5GHz band)'
+            echo '   - WAP610N Customizations (pkg)  : ✅ UTUH (sysctl, LED, pure SPA, no legacy .asp)'
         else
-            echo '   - WAP610N Customizations (pkg)  : ❌ HILANG (wlan.tar.gz/VB overwrite regression)!'
+            echo '   - WAP610N Customizations (pkg)  : ❌ HILANG atau folder .asp lama masih ada!'
             exit 1
         fi
 

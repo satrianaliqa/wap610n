@@ -62,6 +62,8 @@
 /apps/expat/config.status
 /apps/expat/expat_config.h
 /apps/expat/libtool
+/packages/tlsget/.build
+/packages/tlsget/tlsget
 /kernel/linux-2.6.16-star/arch/arm/boot/Image
 /kernel/linux-2.6.16-star/arch/arm/boot/zImage
 /kernel/linux-2.6.16-star/arch/arm/boot/bootpImage

@@ -181,7 +181,11 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
             echo "Pragma: no-cache"
             echo "Cache-Control: no-cache"
             echo ""
-            echo "{\"status\":\"success\",\"ssh\":$CURRENT_SSH,\"telnet\":$CURRENT_TELNET,\"upnp\":$CURRENT_UPNP,\"sshj\":$SSHJ_ACTIVE,\"sshj_running\":$SSHJ_RUNNING,\"sshj_watchdog\":$SSHJ_WATCHDOG,\"sshj_user\":\"$SSHJ_USER\",\"sshj_host\":\"$SSHJ_HOST\"}"
+            if [ -n "$UPNP_MSG" ]; then
+    echo "{\"status\":\"success\",\"message\":\"$UPNP_MSG\",\"ssh\":$CURRENT_SSH,\"telnet\":$CURRENT_TELNET,\"upnp\":$CURRENT_UPNP,\"sshj\":$SSHJ_ACTIVE,\"sshj_running\":$SSHJ_RUNNING,\"sshj_watchdog\":$SSHJ_WATCHDOG,\"sshj_user\":\"$SSHJ_USER\",\"sshj_host\":\"$SSHJ_HOST\"}"
+else
+    echo "{\"status\":\"success\",\"ssh\":$CURRENT_SSH,\"telnet\":$CURRENT_TELNET,\"upnp\":$CURRENT_UPNP,\"sshj\":$SSHJ_ACTIVE,\"sshj_running\":$SSHJ_RUNNING,\"sshj_watchdog\":$SSHJ_WATCHDOG,\"sshj_user\":\"$SSHJ_USER\",\"sshj_host\":\"$SSHJ_HOST\"}"
+fi
             exit 0
             ;;
         *)
@@ -387,6 +391,7 @@ else
     fi
 fi
 
+UPNP_MSG=""
 if [ "$UPNP_VAL" = "0" ]; then
     pkill -f '[m]tlk_upnpd_monitor\.sh' 2>/dev/null || true
     killall -SIGINT upnpd 2>/dev/null || true
@@ -395,11 +400,23 @@ if [ "$UPNP_VAL" = "0" ]; then
         killall -9 upnpd 2>/dev/null || true
     fi
 else
-    if ! pidof upnpd >/dev/null 2>&1 && [ -x /bin/upnpd ]; then
-        nice -n 18 /bin/upnpd br0 </dev/null >/dev/null 2>&1 &
+    UPNP_BIN=""
+    if [ -x /bin/upnpd ]; then
+        UPNP_BIN="/bin/upnpd"
+    elif [ -x /opt/sbin/upnpd ]; then
+        UPNP_BIN="/opt/sbin/upnpd"
+    else
+        UPNP_BIN=$(command -v upnpd 2>/dev/null || true)
     fi
-    if ! pgrep -f '[m]tlk_upnpd_monitor\.sh' >/dev/null 2>&1 && [ -x /root/mtlk/etc/mtlk_upnpd_monitor.sh ]; then
-        ( cd /root/mtlk/etc && nice -n 18 ./mtlk_upnpd_monitor.sh ) </dev/null >/dev/null 2>&1 &
+    if [ -n "$UPNP_BIN" ]; then
+        if ! pidof upnpd >/dev/null 2>&1; then
+            nice -n 18 "$UPNP_BIN" br0 </dev/null >/dev/null 2>&1 &
+        fi
+        if ! pgrep -f '[m]tlk_upnpd_monitor\.sh' >/dev/null 2>&1 && [ -x /root/mtlk/etc/mtlk_upnpd_monitor.sh ]; then
+            ( cd /root/mtlk/etc && nice -n 18 ./mtlk_upnpd_monitor.sh ) </dev/null >/dev/null 2>&1 &
+        fi
+    else
+        UPNP_MSG="UPnP enabled, install 'upnpd' package via Packages tab or: wpkg install upnpd"
     fi
 fi
 
@@ -427,4 +444,8 @@ echo "Content-Type: application/json"
 echo "Pragma: no-cache"
 echo "Cache-Control: no-cache"
 echo ""
-echo "{\"status\":\"success\",\"ssh\":$CURRENT_SSH,\"telnet\":$CURRENT_TELNET,\"upnp\":$CURRENT_UPNP,\"sshj\":$SSHJ_ACTIVE,\"sshj_running\":$SSHJ_RUNNING,\"sshj_watchdog\":$SSHJ_WATCHDOG,\"sshj_user\":\"$SSHJ_USER\",\"sshj_host\":\"$SSHJ_HOST\"}"
+if [ -n "$UPNP_MSG" ]; then
+    echo "{\"status\":\"success\",\"message\":\"$UPNP_MSG\",\"ssh\":$CURRENT_SSH,\"telnet\":$CURRENT_TELNET,\"upnp\":$CURRENT_UPNP,\"sshj\":$SSHJ_ACTIVE,\"sshj_running\":$SSHJ_RUNNING,\"sshj_watchdog\":$SSHJ_WATCHDOG,\"sshj_user\":\"$SSHJ_USER\",\"sshj_host\":\"$SSHJ_HOST\"}"
+else
+    echo "{\"status\":\"success\",\"ssh\":$CURRENT_SSH,\"telnet\":$CURRENT_TELNET,\"upnp\":$CURRENT_UPNP,\"sshj\":$SSHJ_ACTIVE,\"sshj_running\":$SSHJ_RUNNING,\"sshj_watchdog\":$SSHJ_WATCHDOG,\"sshj_user\":\"$SSHJ_USER\",\"sshj_host\":\"$SSHJ_HOST\"}"
+fi

@@ -104,6 +104,11 @@ else
 		fail "Missing packages/mini-nat/mini_nat.c"
 	fi
 
+	if [ -f "packages/repo/10-http-serve/http_serve.c" ]; then
+		queue_c "packages/repo/10-http-serve/http_serve.c" \
+			-Os -std=gnu89 -Wall -mlittle-endian -march=armv4 -msoft-float
+	fi
+
 	NATIVE_CFLAGS=(-Os -march=armv4 -msoft-float -Wall)
 	for app in \
 		"apps/force_ethpc_renew_ip/force_ethpc_renew_ip.c" \
@@ -447,14 +452,14 @@ fi
 
 # 5f. Custom CLI --help exit-0 checks
 CLI_HELP_OK=1
-for cli in flashdump curl nettest; do
+for cli in flashdump curl nettest wpkg; do
 	if ! /bin/sh "rootfs-star/bin/$cli" --help >/dev/null 2>&1; then
 		fail "rootfs-star/bin/$cli --help did not exit 0"
 		CLI_HELP_OK=0
 	fi
 done
 if [ "$CLI_HELP_OK" -eq 1 ]; then
-	pass "Custom CLI --help checks passed (flashdump, curl, nettest exit 0)"
+	pass "Custom CLI --help checks passed (flashdump, curl, nettest, wpkg exit 0)"
 fi
 
 # ------------------------------------------------------------------
@@ -462,7 +467,7 @@ fi
 # ------------------------------------------------------------------
 section "6️⃣  Unit & Route Tests (tests/)"
 
-for sh_test in tests/test_wap610n_conf.sh tests/test_cgi_common.sh tests/test_versioning.sh; do
+for sh_test in tests/test_wap610n_conf.sh tests/test_cgi_common.sh tests/test_versioning.sh tests/test_wpkg.sh; do
 	if [ ! -f "$sh_test" ]; then
 		fail "Missing unit test suite: $sh_test"
 	else

@@ -1,0 +1,50 @@
+# Native TLS 1.2 HTTP/HTTPS client & SHA-256 tool powered by BearSSL 0.6
+ifdef E_TOPDIR
+include $(E_TOPDIR)/scripts/Makefile.MTLK.vars
+else
+$(error "E_TOPDIR is not defined")
+endif
+
+BEARSSL_TARBALL = bearssl-0.6.tar.gz
+BEARSSL_BUILD   = .build
+BEARSSL_SRC     = $(BEARSSL_BUILD)/bearssl-0.6
+BEARSSL_LIB     = $(BEARSSL_SRC)/build/libbearssl.a
+
+TLSGET_CFLAGS = -Os -std=gnu89 -Wall -mlittle-endian -march=armv4 -msoft-float \
+                -ffunction-sections -fdata-sections -I$(BEARSSL_SRC)/inc -I.
+TLSGET_LDFLAGS = -Wl,--gc-sections
+
+.PHONY: CONF COMP STRIP INSTALL CLEAN
+
+CONF:
+	@true
+
+$(BEARSSL_LIB): $(BEARSSL_TARBALL)
+	rm -rf $(BEARSSL_BUILD)
+	mkdir -p $(BEARSSL_BUILD)
+	tar -xzf $(BEARSSL_TARBALL) -C $(BEARSSL_BUILD)
+	$(MAKE) -C $(BEARSSL_SRC) \
+		CC="$(E_CC)" \
+		AR="$(E_AR)" \
+		CFLAGS="-Os -std=gnu89 -mlittle-endian -march=armv4 -msoft-float -ffunction-sections -fdata-sections -fPIC -DBR_USE_URANDOM=1 -DBR_USE_UNIX_TIME=1" \
+		LDDLL=no \
+		build/libbearssl.a
+
+COMP: $(BEARSSL_LIB) tlsget
+
+tlsget: tlsget.c ca_anchors.h $(BEARSSL_LIB)
+	$(E_CC) $(TLSGET_CFLAGS) -o $@ tlsget.c $(BEARSSL_LIB) $(TLSGET_LDFLAGS)
+
+STRIP:
+	@if [ -f tlsget ]; then \
+		$(E_STRIP) tlsget; \
+		echo "  [pkg] tlsget stripped size: $$(wc -c < tlsget) bytes"; \
+	fi
+
+INSTALL:
+	@if [ -f tlsget ]; then \
+		install -D -m 755 tlsget "$(E_DEST)/usr/bin/tlsget"; \
+	fi
+
+CLEAN:
+	rm -rf $(BEARSSL_BUILD) tlsget tlsget.o

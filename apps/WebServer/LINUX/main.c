@@ -371,40 +371,6 @@ static int initWebs(void)
  *	Home page handler
  */
 
-static int isSafeLocalRedirectPath(const char *target)
-{
-	const unsigned char *p;
-
-	if (target == NULL || target[0] != '/') {
-		return 0;
-	}
-	if (target[1] == '/' || target[1] == '\\') {
-		return 0;
-	}
-	for (p = (const unsigned char *)target; *p != '\0'; p++) {
-		if (*p < 0x20 || *p == 0x7f || *p == '\\' ||
-		    *p == '\"' || *p == '<' || *p == '>') {
-			return 0;
-		}
-	}
-	return 1;
-}
-
-static void sendUiModeRedirect(webs_t wp, const char *target, const char *mode)
-{
-	const char *safeTarget = isSafeLocalRedirectPath(target) ? target : "/network/ap_network.asp";
-
-	wp->flags &= ~WEBS_KEEP_ALIVE;
-	websWrite(wp, T("HTTP/1.0 302 Redirect\r\n"));
-	websWrite(wp, T("Server: %s\r\n"), WEBS_NAME);
-	websWrite(wp, T("Location: %s\r\n"), (char_t *)safeTarget);
-	websWrite(wp, T("Set-Cookie: ui=%s; Path=/\r\n"), (char_t *)mode);
-	websWrite(wp, T("Pragma: no-cache\r\n"));
-	websWrite(wp, T("Cache-Control: no-store\r\n"));
-	websWrite(wp, T("Connection: close\r\n\r\n"));
-	websDone(wp, 302);
-}
-
 static int websHomePageHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 	int arg, char_t *url, char_t *path, char_t *query)
 {
@@ -435,45 +401,30 @@ static int websHomePageHandler(webs_t wp, char_t *urlPrefix, char_t *webDir,
 		{ "/status/about.asp", "/index.html#status" }
 	};
 	size_t i;
-	int isClassic = 0;
+	size_t plen;
 
 	(void)urlPrefix;
 	(void)webDir;
 	(void)arg;
 	(void)url;
+	(void)query;
 
 	websSyncConfigFromDiskIfChanged();
 
-	if (query != NULL && strstr(query, "modern=1") != NULL) {
-		sendUiModeRedirect(wp, "/index.html", "modern");
-		return 1;
-	}
-	if (query != NULL && strstr(query, "classic=1") != NULL) {
-		const char *dest = "/network/ap_network.asp";
-		if (path != NULL && *path != '\0' && strcmp(path, "/") != 0 &&
-		    strcmp(path, "/index.html") != 0 && strcmp(path, "/default.asp") != 0 &&
-		    strcmp(path, "/index.asp") != 0) {
-			dest = path;
-		}
-		sendUiModeRedirect(wp, dest, "classic");
-		return 1;
-	}
-	if (wp != NULL && wp->cookie != NULL && strstr(wp->cookie, "ui=classic") != NULL) {
-		isClassic = 1;
-	}
-
 	if (path == NULL || *path == '\0' || strcmp(path, "/") == 0) {
-		websRedirect(wp, isClassic ? T("/network/ap_network.asp") : T("/index.html"));
+		websRedirect(wp, T("/index.html"));
 		return 1;
-	}
-	if (isClassic) {
-		return 0;
 	}
 	for (i = 0; i < sizeof(legacyMap) / sizeof(legacyMap[0]); i++) {
 		if (strcmp(path, legacyMap[i].aspPath) == 0) {
 			websRedirect(wp, (char_t *)legacyMap[i].target);
 			return 1;
 		}
+	}
+	plen = strlen(path);
+	if (plen > 4 && strcmp(path + plen - 4, ".asp") == 0) {
+		websRedirect(wp, T("/index.html"));
+		return 1;
 	}
 	return 0;
 }

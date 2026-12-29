@@ -68,7 +68,7 @@ function pSystem(){
     <label>Config Backup</label><div class="r"><button type="button" class="t" onclick="dlConfig()">Download .conf</button><button type="button" class="t" onclick="location.href='/cgi-bin/backup_cfg.cgi'">Full (.tar.gz)</button><input type="file" id="cfgf" accept=".conf,.cfg,.bin"><button type="button" class="t" onclick="restoreCfg()">Restore .conf</button></div>
     <label>NOR Flash Dump</label><div class="r"><button type="button" class="t" onclick="location.href='/goform/dumpFirmware?type=full'">Full 4MB</button><button type="button" class="t" onclick="location.href='/goform/dumpFirmware?type=kernel'">Kernel+RootFS (3.6M)</button><button type="button" class="t" onclick="location.href='/goform/dumpFirmware?type=config'">Cfg (128K)</button></div>
     <label>Firmware Upgrade</label><div class="r"><input type="file" id="fwf"><button type="button" class="t p" onclick="flashFw()">Flash</button></div>
-    <label>Maintenance</label><div class="r"><button type="button" class="t d" onclick="doFactory()">Factory Defaults</button><a class="t" href="/network/ap_network.asp?classic=1">Classic UI</a></div>
+    <label>Maintenance</label><div class="r"><button type="button" class="t d" onclick="doFactory()">Factory Defaults</button></div>
   </div></div>`;
 }
 

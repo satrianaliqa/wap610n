@@ -219,10 +219,33 @@ case "$URL" in
         ;;
 esac
 
-# Reject HTTPS explicitly
+# Delegate HTTPS GET/HEAD requests to native BearSSL TLS 1.2 client (/usr/bin/tlsget)
 case "$URL" in
     https://*)
-        [ "$SILENT" -eq 0 ] && echo "curl: HTTPS is not supported on this firmware (HTTP only)" >&2
+        if [ -x /usr/bin/tlsget ] && [ "$HAS_DATA" -eq 0 ] && { [ "$METHOD" = "GET" ] || [ "$METHOD" = "HEAD" ]; }; then
+            set --
+            [ "$SILENT" -eq 1 ] && set -- "$@" -s
+            [ "$FOLLOW_REDIRECT" -eq 1 ] && set -- "$@" -L
+            [ "$HEAD_ONLY" -eq 1 ] && set -- "$@" -I
+            [ "$INCLUDE_HDR" -eq 1 ] && set -- "$@" -i
+            [ -n "$TIMEOUT" ] && set -- "$@" -m "$TIMEOUT"
+            [ -n "$USER_AGENT" ] && set -- "$@" -A "$USER_AGENT"
+            [ -n "$OUTFILE" ] && set -- "$@" -o "$OUTFILE"
+            if [ -n "$AUTH" ]; then
+                _b64=$(b64_encode "$AUTH")
+                set -- "$@" -H "Authorization: Basic $_b64"
+            fi
+            if [ -n "$CUSTOM_HEADERS" ]; then
+                _old_ifs="$IFS"
+                IFS="$NL"
+                for _hl in $CUSTOM_HEADERS; do
+                    [ -n "$_hl" ] && set -- "$@" -H "$_hl"
+                done
+                IFS="$_old_ifs"
+            fi
+            exec /usr/bin/tlsget "$@" "$URL"
+        fi
+        [ "$SILENT" -eq 0 ] && echo "curl: HTTPS method $METHOD (or missing /usr/bin/tlsget) not supported" >&2
         exit 1
         ;;
 esac

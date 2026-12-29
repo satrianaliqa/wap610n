@@ -388,13 +388,13 @@ check_marker root/mtlk/etc/mtlk_init.sh "/etc/sysctl.conf"
 check_marker etc/sysctl.conf "vm.min_free_kbytes"
 check_marker root/mtlk/etc/mtlk_init.sh "echo 1 > /dev/led0"
 check_marker root/mtlk/etc/mtlk_init_hostname.sh 'if [ -z "$1" ]'
-check_marker root/mtlk/web/status/device_status.asp "Access Point Information"
-check_marker root/mtlk/web/station/wireless_basic.asp 'objectDisplay("freqBand", value)'
+check_marker root/mtlk/web/index.html "pWireless"
+check_marker root/mtlk/web/index.html "pPackages"
 if [ "$OVERLAY_OK" != 1 ]; then
 	exit 1
 fi
 
-# 8. Force ProjectName to WAP610N and ensure WebUI symlinks/files
+# 8. Force ProjectName to WAP610N and ensure WebUI runtime files (legacy .asp UI removed)
 if [ -d "${ROOTFS_DIR}/root/mtlk/web" ]; then
 	echo "Configuring WAP610N Access Point Mode in fw_version.txt..."
 	CURR_VER="${FIRMWARE_VERSION:-2.0.00}"
@@ -407,17 +407,13 @@ FIRMWARE_VERSION="${CURR_VER} (git-${CURR_SHA} build ${CURR_BUILD})"
 ProjectFirmwareVersionDate="${CURR_VER} (${CURR_BRANCH} / git-${CURR_SHA} build ${CURR_BUILD}), ${BUILD_DATE_SHORT}"
 EOF
 	cp -af "${ROOTFS_DIR}/root/mtlk/web/fw_version.txt" "${ROOTFS_DIR}/root/mtlk/etc/fw_version.txt" 2>/dev/null || true
-	mkdir -p "${ROOTFS_DIR}/root/mtlk/web/network" "${ROOTFS_DIR}/root/mtlk/web/wireless"
-	ln -sf sta_network.asp "${ROOTFS_DIR}/root/mtlk/web/network/ap_network.asp" 2>/dev/null || true
-	ln -sf ../station/wireless_basic.asp "${ROOTFS_DIR}/root/mtlk/web/wireless/security.asp" 2>/dev/null || true
-	ln -sf ../station/wireless_basic.asp "${ROOTFS_DIR}/root/mtlk/web/wireless/wireless_basic.asp" 2>/dev/null || true
-	ln -sf ../station/wireless_advanced.asp "${ROOTFS_DIR}/root/mtlk/web/wireless/wireless_advanced.asp" 2>/dev/null || true
-	ln -sf ../station/wmm.asp "${ROOTFS_DIR}/root/mtlk/web/wireless/wmm.asp" 2>/dev/null || true
-	ln -sf ../station/wps_status.asp "${ROOTFS_DIR}/root/mtlk/web/wireless/wps_status.asp" 2>/dev/null || true
-	ln -sf ../station/site_survey.asp "${ROOTFS_DIR}/root/mtlk/web/wireless/site_survey.asp" 2>/dev/null || true
-	mkdir -p "${ROOTFS_DIR}/root/mtlk/web/lang"
-	touch "${ROOTFS_DIR}/root/mtlk/web/lang/STRINGS_EN.txt"
-	ln -sf STRINGS_EN.txt "${ROOTFS_DIR}/root/mtlk/web/lang/STRINGS_.txt" 2>/dev/null || true
+	rm -rf "${ROOTFS_DIR}/root/mtlk/web/station" "${ROOTFS_DIR}/root/mtlk/web/admin" \
+	       "${ROOTFS_DIR}/root/mtlk/web/status" "${ROOTFS_DIR}/root/mtlk/web/wireless" \
+	       "${ROOTFS_DIR}/root/mtlk/web/network" "${ROOTFS_DIR}/root/mtlk/web/image" \
+	       "${ROOTFS_DIR}/root/mtlk/web/lang" "${ROOTFS_DIR}/root/mtlk/web/"*.asp \
+	       "${ROOTFS_DIR}/root/mtlk/web/linksys"*.css "${ROOTFS_DIR}/root/mtlk/web/normal_ws.css" \
+	       "${ROOTFS_DIR}/root/mtlk/web/func.js" "${ROOTFS_DIR}/root/mtlk/web/u-media.js" \
+	       "${ROOTFS_DIR}/root/mtlk/web/goahead_logo.gif" 2>/dev/null || true
 	mkdir -p "${ROOTFS_DIR}/root/mtlk/web/cgi-bin"
 	rm -f "${ROOTFS_DIR}/root/mtlk/web/remote_access.cgi" "${ROOTFS_DIR}/root/mtlk/web/dump_firmware.cgi"
 	for cgi_f in "${ROOTFS_DIR}/root/mtlk/web/cgi-bin/"*.cgi; do
@@ -434,9 +430,11 @@ ensure_rootfs_dirs() {
 	mkdir -p "$base/proc" "$base/sys" "$base/tmp" "$base/mnt" "$base/mnt/jffs2" \
 	         "$base/var" "$base/var/run" "$base/var/log" "$base/var/lock" \
 	         "$base/var/spool/cron/crontabs" \
-	         "$base/root" "$base/home" "$base/opt" "$base/etc" \
+	         "$base/root" "$base/home" "$base/etc" \
 	         "$base/bin" "$base/sbin" "$base/lib" "$base/usr/bin" "$base/usr/sbin" \
 	         "$base/dev" "$base/dev/pts" "$base/dev/shm" "$base/dev/net" "$base/dev/input"
+	rm -rf "$base/opt"
+	ln -sf /tmp/opt "$base/opt"
 	chmod 1777 "$base/tmp" 2>/dev/null || true
 	chmod 755 "$base/proc" "$base/sys" "$base/mnt" "$base/var" 2>/dev/null || true
 	chmod 700 "$base/root" "$base/etc/dropbear" 2>/dev/null || true

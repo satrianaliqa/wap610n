@@ -1,11 +1,15 @@
 # ~/.bashrc: executed by bash(1) for non-login interactive shells.
 
 export PATH=\
+/opt/bin:\
+/opt/sbin:\
 /bin:\
 /sbin:\
 /usr/bin:\
 /usr/sbin:\
 /usr/local/bin
+export LD_LIBRARY_PATH=/opt/lib
+export TERMINFO=/opt/share/terminfo
 
 # If running interactively, then:
 if [ "$PS1" ]; then
@@ -39,6 +43,7 @@ if [ "$PS1" ]; then
     ### System aliases & shortcuts
     alias help='/bin/help'
     alias sysmon='/bin/sysmon'
+    alias wpkg='/bin/wpkg'
     alias curl='/bin/curl'
     alias flashdump='/bin/flashdump'
     alias nettest='/bin/nettest'

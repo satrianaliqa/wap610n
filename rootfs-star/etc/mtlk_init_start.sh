@@ -92,6 +92,21 @@ if [ -x /usr/sbin/dropbear ] && [ -d /tmp ]; then
 			if [ -x /bin/timesync.sh ]; then
 				/bin/timesync.sh </dev/null >/dev/null 2>&1 &
 			fi
+			if [ -s /mnt/jffs2/wpkg/auto.list ] && [ -x /bin/wpkg ]; then
+				(
+					c=0
+					while [ ! -f /tmp/init_done ] && [ "$c" -lt 45 ]; do
+						sleep 1
+						c=$((c + 1))
+					done
+					r=0
+					while ! route -n 2>/dev/null | awk '$1 == "0.0.0.0" { f=1 } END { exit !f }' && [ "$r" -lt 60 ]; do
+						sleep 5
+						r=$((r + 1))
+					done
+					route -n 2>/dev/null | awk '$1 == "0.0.0.0" { f=1 } END { exit !f }' && /bin/wpkg restore
+				) </dev/null >/tmp/wpkg_restore.log 2>&1 &
+			fi
 			if [ -x /mnt/jffs2/rc.local ]; then
 				$DIAG_LOG "early boot: scheduling /mnt/jffs2/rc.local" 2>/dev/null || true
 				(

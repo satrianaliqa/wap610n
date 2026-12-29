@@ -1,0 +1,815 @@
+#!/bin/sh
+# wpkg - Lightweight package manager for Cisco Linksys WAP610N
+# Compatible with BusyBox 1.8.1 ash (no GNU sed [ \t]/\? or tr octal ranges).
+set -f
+
+# Defaults (overridden by /etc/wpkg.conf, /mnt/jffs2/wpkg.conf, then WPKG_* env)
+REPO_URL="https://github.com/satrianaliqa/wap610n/releases/download/packages-v1"
+OPT_DIR="/opt"
+PERSIST_DIR="/mnt/jffs2/wpkg"
+AUTO_RESTORE="1"
+MIN_FREE_KB="1536"
+LOCK_PATH="/tmp/wpkg.lock"
+USER_CONF="/mnt/jffs2/wpkg.conf"
+
+load_kv_conf() {
+	_cf="$1"
+	[ -r "$_cf" ] || return 0
+	while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+		case "$_k" in ''|\#*) continue ;; esac
+		_k=$(printf '%s' "$_k" | tr -d ' \t\r')
+		_v=$(printf '%s' "$_v" | awk '{gsub(/\r$/,""); sub(/^[ \t]+/,""); sub(/[ \t]+$/,""); sub(/^"/,""); sub(/"$/,""); print}')
+		case "$_k" in
+			REPO_URL) [ -n "$_v" ] && REPO_URL="$_v" ;;
+			OPT_DIR) [ -n "$_v" ] && OPT_DIR="$_v" ;;
+			PERSIST_DIR) [ -n "$_v" ] && PERSIST_DIR="$_v" ;;
+			AUTO_RESTORE) [ -n "$_v" ] && AUTO_RESTORE="$_v" ;;
+			MIN_FREE_KB)
+				case "$_v" in ''|*[!0-9]*) ;; *) MIN_FREE_KB="$_v" ;; esac
+				;;
+		esac
+	done < "$_cf"
+}
+
+load_kv_conf /etc/wpkg.conf
+[ -r "$USER_CONF" ] && load_kv_conf "$USER_CONF"
+[ -n "${WPKG_REPO_URL:-}" ] && REPO_URL="$WPKG_REPO_URL"
+[ -n "${WPKG_OPT_DIR:-}" ] && OPT_DIR="$WPKG_OPT_DIR"
+[ -n "${WPKG_PERSIST_DIR:-}" ] && PERSIST_DIR="$WPKG_PERSIST_DIR"
+[ -n "${WPKG_LOCK:-}" ] && LOCK_PATH="$WPKG_LOCK"
+[ -n "${WPKG_USER_CONF:-}" ] && USER_CONF="$WPKG_USER_CONF"
+[ -n "${WPKG_MIN_FREE_KB:-}" ] && MIN_FREE_KB="$WPKG_MIN_FREE_KB"
+
+REPO_URL="${REPO_URL%/}"
+STATE_DIR="$OPT_DIR/var/wpkg"
+INSTALLED_DIR="$STATE_DIR/installed"
+CACHE_DIR="$STATE_DIR/cache"
+INDEX_FILE="$STATE_DIR/PACKAGES.index"
+AUTO_LIST="$PERSIST_DIR/auto.list"
+
+ensure_dirs() {
+	mkdir -p "$OPT_DIR/bin" "$OPT_DIR/sbin" "$OPT_DIR/lib" "$OPT_DIR/share" "$OPT_DIR/etc" \
+	         "$INSTALLED_DIR" "$CACHE_DIR" 2>/dev/null || return 1
+	return 0
+}
+
+valid_pkg_name() {
+	case "$1" in
+		''|-*|*[!A-Za-z0-9._+-]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+valid_repo_url() {
+	case "$1" in
+		http://*|https://*|file://*)
+			case "$1" in
+				*[[:space:]\'\"\`\;\|\&\$\<\>\(\)]*) return 1 ;;
+				*) return 0 ;;
+			esac
+			;;
+		*) return 1 ;;
+	esac
+}
+
+LOCK_HELD=0
+acquire_lock() {
+	_tries=0
+	while ! ln -s "$$" "$LOCK_PATH" 2>/dev/null; do
+		_lpid=$(readlink "$LOCK_PATH" 2>/dev/null)
+		case "$_lpid" in
+			''|*[!0-9]*)
+				rm -rf "$LOCK_PATH" 2>/dev/null || true
+				continue
+				;;
+			*)
+				if ! kill -0 "$_lpid" 2>/dev/null; then
+					rm -f "$LOCK_PATH" 2>/dev/null || true
+					continue
+				fi
+				;;
+		esac
+		_tries=$((_tries + 1))
+		if [ "$_tries" -ge 20 ]; then
+			echo "wpkg: another wpkg process (PID $_lpid) holds $LOCK_PATH" >&2
+			return 1
+		fi
+		sleep 1
+	done
+	LOCK_HELD=1
+	trap 'release_lock' 0
+	trap 'release_lock; exit 130' 1 2 15
+	return 0
+}
+
+release_lock() {
+	if [ "$LOCK_HELD" = "1" ]; then
+		LOCK_HELD=0
+		rm -f "$LOCK_PATH" 2>/dev/null || true
+	fi
+}
+
+fetch_file() {
+	_url="$1"
+	_dst="$2"
+	rm -f "$_dst" 2>/dev/null || true
+	case "$_url" in
+		file://*)
+			_src="${_url#file://}"
+			cp -f "$_src" "$_dst" 2>/dev/null
+			return $?
+			;;
+		https://*)
+			if [ -x /usr/bin/tlsget ]; then
+				/usr/bin/tlsget -s -L -m 30 -o "$_dst" "$_url"
+				return $?
+			elif command -v tlsget >/dev/null 2>&1; then
+				tlsget -s -L -m 30 -o "$_dst" "$_url"
+				return $?
+			else
+				echo "wpkg: /usr/bin/tlsget missing for HTTPS URL" >&2
+				return 1
+			fi
+			;;
+		http://*)
+			if command -v wget >/dev/null 2>&1; then
+				if wget -q -O "$_dst" "$_url" 2>/dev/null; then
+					return 0
+				fi
+			fi
+			if [ -x /usr/bin/tlsget ]; then
+				/usr/bin/tlsget -s -L -m 30 -o "$_dst" "$_url"
+				return $?
+			fi
+			return 1
+			;;
+		*)
+			echo "wpkg: unsupported URL scheme: $_url" >&2
+			return 1
+			;;
+	esac
+}
+
+calc_sha256() {
+	if [ -x /usr/bin/tlsget ]; then
+		/usr/bin/tlsget --sha256 "$1" 2>/dev/null | awk '{print $1}'
+	elif command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" 2>/dev/null | awk '{print $1}'
+	else
+		echo ""
+	fi
+}
+
+calc_md5() {
+	md5sum "$1" 2>/dev/null | awk '{print $1}'
+}
+
+idx_field() {
+	_pkg="$1"
+	_fld="$2"
+	[ -f "$INDEX_FILE" ] || return 1
+	awk -v p="$_pkg" -v f="$_fld" '
+		BEGIN { RS=""; FS="\n" }
+		{
+			name = ""; val = ""
+			for (i = 1; i <= NF; i++) {
+				line = $i
+				sub(/\r$/, "", line)
+				if (line ~ /^Package:[ \t]*/) {
+					n = line
+					sub(/^Package:[ \t]*/, "", n)
+					sub(/[ \t]*$/, "", n)
+					name = n
+				} else if (index(line, f ":") == 1) {
+					v = substr(line, length(f) + 2)
+					sub(/^[ \t]+/, "", v)
+					sub(/[ \t]*$/, "", v)
+					val = v
+				}
+			}
+			if (name == p && val != "") {
+				print val
+				found = 1
+				exit
+			}
+		}
+		END { exit !found }
+	' "$INDEX_FILE"
+}
+
+meta_field() {
+	_mf="$INSTALLED_DIR/$1.meta"
+	_fld="$2"
+	[ -f "$_mf" ] || return 1
+	awk -v f="$_fld" '
+		{
+			line = $0
+			sub(/\r$/, "", line)
+			if (index(line, f ":") == 1) {
+				v = substr(line, length(f) + 2)
+				sub(/^[ \t]+/, "", v)
+				sub(/[ \t]*$/, "", v)
+				print v
+				found = 1
+				exit
+			}
+		}
+		END { exit !found }
+	' "$_mf"
+}
+
+is_installed() {
+	[ -f "$INSTALLED_DIR/$1.meta" ]
+}
+
+get_tmp_kb() {
+	df -k "$OPT_DIR" 2>/dev/null | awk 'NR==2 {print $2, $4}'
+}
+
+get_jffs_kb() {
+	df -k /mnt/jffs2 2>/dev/null | awk 'NR==2 {print $2, $3}'
+}
+
+auto_list_add() {
+	_p="$1"
+	mkdir -p "$PERSIST_DIR" 2>/dev/null || return 0
+	if [ -f "$AUTO_LIST" ] && grep -qxF "$_p" "$AUTO_LIST" 2>/dev/null; then
+		return 0
+	fi
+	printf '%s\n' "$_p" >> "$AUTO_LIST"
+}
+
+auto_list_rm() {
+	_p="$1"
+	[ -f "$AUTO_LIST" ] || return 0
+	_tmp="${AUTO_LIST}.tmp.$$"
+	grep -vxF "$_p" "$AUTO_LIST" > "$_tmp" 2>/dev/null || true
+	if [ -s "$_tmp" ]; then
+		mv -f "$_tmp" "$AUTO_LIST"
+	else
+		rm -f "$_tmp" "$AUTO_LIST"
+	fi
+}
+
+cmd_update() {
+	ensure_dirs || { echo "wpkg: cannot create $OPT_DIR directories" >&2; return 1; }
+	_tmp="$CACHE_DIR/PACKAGES.index.$$"
+	_url="$REPO_URL/PACKAGES.index"
+	echo "Fetching $_url ..."
+	if ! fetch_file "$_url" "$_tmp"; then
+		rm -f "$_tmp"
+		echo "wpkg: failed to download package index from $_url" >&2
+		return 1
+	fi
+	if ! grep -q '^Package:' "$_tmp" 2>/dev/null; then
+		rm -f "$_tmp"
+		echo "wpkg: downloaded index is empty or invalid" >&2
+		return 1
+	fi
+	mv -f "$_tmp" "$INDEX_FILE"
+	_cnt=$(grep -c '^Package:' "$INDEX_FILE" 2>/dev/null || echo 0)
+	echo "Updated package index: $_cnt package(s) available."
+	return 0
+}
+
+cmd_list() {
+	if [ ! -f "$INDEX_FILE" ]; then
+		echo "wpkg: package index missing; run 'wpkg update' first" >&2
+		return 1
+	fi
+	awk -v idir="$INSTALLED_DIR" '
+		BEGIN { RS=""; FS="\n" }
+		{
+			p=""; v=""; s=""; d=""
+			for (i=1; i<=NF; i++) {
+				line=$i; sub(/\r$/,"",line)
+				if (line ~ /^Package:/) { p=line; sub(/^Package:[ \t]*/,"",p) }
+				else if (line ~ /^Version:/) { v=line; sub(/^Version:[ \t]*/,"",v) }
+				else if (line ~ /^Size:/) { s=line; sub(/^Size:[ \t]*/,"",s) }
+				else if (line ~ /^Description:/) { d=line; sub(/^Description:[ \t]*/,"",d) }
+			}
+			if (p != "") {
+				st = "[ ]"
+				f = idir "/" p ".meta"
+				if ((getline dummy < f) >= 0) { st = "[i]"; close(f) }
+				printf "%s %-14s %-10s %8s B  %s\n", st, p, v, s, d
+			}
+		}
+	' "$INDEX_FILE"
+}
+
+cmd_list_installed() {
+	ensure_dirs || return 1
+	_found=0
+	for _mf in $(find "$INSTALLED_DIR" -maxdepth 1 -type f -name '*.meta' 2>/dev/null | sort); do
+		[ -f "$_mf" ] || continue
+		_found=1
+		_p=$(basename "$_mf" .meta)
+		_v=$(meta_field "$_p" Version)
+		_d=$(meta_field "$_p" Description)
+		printf "%-14s %-10s %s\n" "$_p" "${_v:-?}" "$_d"
+	done
+	[ "$_found" -eq 1 ] || echo "(no packages installed)"
+	return 0
+}
+
+cmd_search() {
+	_q="$1"
+	if [ -z "$_q" ]; then
+		echo "Usage: wpkg search <keyword>" >&2
+		return 1
+	fi
+	cmd_list | grep -iF -- "$_q" || echo "(no matching packages)"
+	return 0
+}
+
+cmd_info() {
+	_p="$1"
+	valid_pkg_name "$_p" || { echo "Usage: wpkg info <package>" >&2; return 1; }
+	if [ -f "$INDEX_FILE" ]; then
+		_out=$(awk -v p="$_p" '
+			BEGIN { RS=""; FS="\n" }
+			{
+				match_p = 0
+				for (i=1; i<=NF; i++) {
+					line=$i; sub(/\r$/,"",line)
+					if (line ~ /^Package:/) {
+						n=line; sub(/^Package:[ \t]*/,"",n); sub(/[ \t]*$/,"",n)
+						if (n == p) match_p = 1
+					}
+				}
+				if (match_p) {
+					for (i=1; i<=NF; i++) { line=$i; sub(/\r$/,"",line); print line }
+					found = 1; exit
+				}
+			}
+			END { exit !found }
+		' "$INDEX_FILE")
+		if [ -n "$_out" ]; then
+			printf '%s\n' "$_out"
+			if is_installed "$_p"; then
+				echo "Status: installed"
+			else
+				echo "Status: not installed"
+			fi
+			return 0
+		fi
+	fi
+	if is_installed "$_p"; then
+		cat "$INSTALLED_DIR/$_p.meta"
+		echo "Status: installed"
+		return 0
+	fi
+	echo "wpkg: package '$_p' not found" >&2
+	return 1
+}
+
+INSTALL_SEEN=""
+install_one() {
+	local _pkg _reinst _fn _deps _dep _old_ifs _inst_kb _free_kb _wpk _url
+	local _exp_sha _exp_md5 _got_sha _got_md5 _stage _flist _ver
+	_pkg="$1"
+	_reinst="$2"
+	valid_pkg_name "$_pkg" || { echo "wpkg: invalid package name '$_pkg'" >&2; return 1; }
+
+	case " $INSTALL_SEEN " in
+		*" $_pkg "*) return 0 ;;
+	esac
+	INSTALL_SEEN="$INSTALL_SEEN $_pkg"
+
+	if is_installed "$_pkg" && [ "$_reinst" != "1" ]; then
+		echo "Package '$_pkg' is already installed."
+		return 0
+	fi
+
+	if [ ! -f "$INDEX_FILE" ]; then
+		cmd_update || return 1
+	fi
+
+	_fn=$(idx_field "$_pkg" Filename)
+	if [ -z "$_fn" ]; then
+		echo "wpkg: package '$_pkg' not found in index" >&2
+		return 1
+	fi
+
+			_deps=$(idx_field "$_pkg" Depends)
+			if [ -n "$_deps" ]; then
+				_old_ifs="$IFS"
+				IFS=', '
+				for _dep in $_deps; do
+					[ -n "$_dep" ] || continue
+					IFS="$_old_ifs"
+					if ! is_installed "$_dep"; then
+						echo "Resolving dependency: $_pkg -> $_dep"
+						install_one "$_dep" 0 || return 1
+					fi
+					IFS=', '
+				done
+				IFS="$_old_ifs"
+			fi
+
+	# Check free RAM/tmpfs headroom before downloading
+	_inst_kb=$(idx_field "$_pkg" Installed-Size)
+	case "$_inst_kb" in ''|*[!0-9]*) _inst_kb=0 ;; esac
+	set -- $(get_tmp_kb)
+	_free_kb="${2:-0}"
+	case "$_free_kb" in ''|*[!0-9]*) _free_kb=0 ;; esac
+	if [ "$_free_kb" -gt 0 ] && [ "$_free_kb" -lt $((_inst_kb + MIN_FREE_KB)) ]; then
+		echo "wpkg: insufficient free space in $OPT_DIR (${_free_kb} KB free, need $((_inst_kb + MIN_FREE_KB)) KB)" >&2
+		return 1
+	fi
+
+	_wpk="$CACHE_DIR/$_fn"
+	_url="$REPO_URL/$_fn"
+	echo "Downloading $_pkg ($_fn) ..."
+	if ! fetch_file "$_url" "$_wpk"; then
+		rm -f "$_wpk"
+		echo "wpkg: failed to download $_url" >&2
+		return 1
+	fi
+
+	# Verify SHA-256 (preferred) and MD5
+	_exp_sha=$(idx_field "$_pkg" SHA256)
+	_exp_md5=$(idx_field "$_pkg" MD5)
+	if [ -n "$_exp_sha" ]; then
+		_got_sha=$(calc_sha256 "$_wpk")
+		if [ -n "$_got_sha" ] && [ "$_got_sha" != "$_exp_sha" ]; then
+			rm -f "$_wpk"
+			echo "wpkg: SHA256 mismatch for $_pkg (expected $_exp_sha, got $_got_sha)" >&2
+			return 1
+		fi
+	fi
+	if [ -n "$_exp_md5" ]; then
+		_got_md5=$(calc_md5 "$_wpk")
+		if [ -z "$_got_md5" ] || [ "$_got_md5" != "$_exp_md5" ]; then
+			rm -f "$_wpk"
+			echo "wpkg: MD5 mismatch for $_pkg (expected $_exp_md5, got $_got_md5)" >&2
+			return 1
+		fi
+	fi
+
+	# Unpack .wpk (contains CONTROL and data.tar.gz)
+	_stage="$CACHE_DIR/unpack.$$"
+	rm -rf "$_stage"
+	mkdir -p "$_stage" || { rm -f "$_wpk"; return 1; }
+	if ! tar -xzf "$_wpk" -C "$_stage" 2>/dev/null; then
+		rm -rf "$_stage" "$_wpk"
+		echo "wpkg: failed to extract package archive $_fn" >&2
+		return 1
+	fi
+	if [ ! -f "$_stage/CONTROL" ] || [ ! -f "$_stage/data.tar.gz" ]; then
+		rm -rf "$_stage" "$_wpk"
+		echo "wpkg: malformed .wpk archive (missing CONTROL or data.tar.gz)" >&2
+		return 1
+	fi
+
+	# Record file list and guard against unsafe paths (absolute or ..)
+	_flist="$INSTALLED_DIR/$_pkg.files.tmp"
+	if ! tar -tzf "$_stage/data.tar.gz" > "$_flist" 2>/dev/null; then
+		rm -rf "$_stage" "$_wpk" "$_flist"
+		echo "wpkg: invalid data.tar.gz inside $_fn" >&2
+		return 1
+	fi
+	if grep -qE '(^/|\.\./|/\.\.$)' "$_flist" 2>/dev/null; then
+		rm -rf "$_stage" "$_wpk" "$_flist"
+		echo "wpkg: unsafe path detected inside $_fn; aborting" >&2
+		return 1
+	fi
+
+	if ! tar -xzf "$_stage/data.tar.gz" -C "$OPT_DIR" 2>/dev/null; then
+		rm -rf "$_stage" "$_wpk" "$_flist"
+		echo "wpkg: failed extracting files into $OPT_DIR" >&2
+		return 1
+	fi
+
+	mv -f "$_flist" "$INSTALLED_DIR/$_pkg.files"
+	cp -f "$_stage/CONTROL" "$INSTALLED_DIR/$_pkg.meta"
+	rm -rf "$_stage" "$_wpk"
+
+	_ver=$(meta_field "$_pkg" Version)
+	echo "Installed $_pkg (${_ver:-?}) into $OPT_DIR."
+	return 0
+}
+
+cmd_install() {
+	ensure_dirs || return 1
+	_save=1
+	_reinst=0
+	_pkgs=""
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--no-save) _save=0 ;;
+			--reinstall) _reinst=1 ;;
+			-*) echo "wpkg: unknown option '$1'" >&2; return 1 ;;
+			*) _pkgs="$_pkgs $1" ;;
+		esac
+		shift
+	done
+	[ -n "$_pkgs" ] || { echo "Usage: wpkg install [--no-save] [--reinstall] <pkg> [...]" >&2; return 1; }
+	for _p in $_pkgs; do
+		INSTALL_SEEN=""
+		install_one "$_p" "$_reinst" || return 1
+		[ "$_save" = "1" ] && auto_list_add "$_p"
+	done
+	return 0
+}
+
+cmd_remove() {
+	ensure_dirs || return 1
+	_force=0
+	_pkgs=""
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--force|-f) _force=1 ;;
+			-*) echo "wpkg: unknown option '$1'" >&2; return 1 ;;
+			*) _pkgs="$_pkgs $1" ;;
+		esac
+		shift
+	done
+	[ -n "$_pkgs" ] || { echo "Usage: wpkg remove [--force] <pkg> [...]" >&2; return 1; }
+
+	for _p in $_pkgs; do
+		valid_pkg_name "$_p" || { echo "wpkg: invalid package name '$_p'" >&2; return 1; }
+		if ! is_installed "$_p"; then
+			echo "wpkg: package '$_p' is not installed" >&2
+			return 1
+		fi
+		if [ "$_force" != "1" ]; then
+			_rdeps=""
+			for _mf in $(find "$INSTALLED_DIR" -maxdepth 1 -type f -name '*.meta' 2>/dev/null | sort); do
+				[ -f "$_mf" ] || continue
+				_op=$(basename "$_mf" .meta)
+				[ "$_op" = "$_p" ] && continue
+				_od=$(meta_field "$_op" Depends)
+				case " $(printf '%s' "$_od" | tr ',' ' ') " in
+					*" $_p "*) _rdeps="$_rdeps $_op" ;;
+				esac
+			done
+			if [ -n "$_rdeps" ]; then
+				echo "wpkg: cannot remove '$_p'; required by:$_rdeps (use --force to override)" >&2
+				return 1
+			fi
+		fi
+
+		_flist="$INSTALLED_DIR/$_p.files"
+		if [ -f "$_flist" ]; then
+			# Remove regular files and symlinks first
+			while IFS= read -r _rel || [ -n "$_rel" ]; do
+				_rel="${_rel#./}"
+				[ -z "$_rel" ] && continue
+				case "$_rel" in */) continue ;; esac
+				_full="$OPT_DIR/$_rel"
+				if [ -f "$_full" ] || [ -L "$_full" ]; then
+					rm -f "$_full" 2>/dev/null || true
+				fi
+			done < "$_flist"
+			# Prune empty subdirs (never top-level OPT dirs)
+			awk '{print}' "$_flist" | sort -r | while IFS= read -r _rel || [ -n "$_rel" ]; do
+				_rel="${_rel#./}"
+				_rel="${_rel%/}"
+				case "$_rel" in
+					''|bin|sbin|lib|share|etc|var|var/wpkg|var/wpkg/installed|var/wpkg/cache) continue ;;
+				esac
+				[ -d "$OPT_DIR/$_rel" ] && rmdir "$OPT_DIR/$_rel" 2>/dev/null || true
+			done
+		fi
+		rm -f "$INSTALLED_DIR/$_p.files" "$INSTALLED_DIR/$_p.meta"
+		auto_list_rm "$_p"
+		echo "Removed $_p."
+	done
+	return 0
+}
+
+cmd_upgrade() {
+	ensure_dirs || return 1
+	cmd_update || return 1
+	_targets="$*"
+	if [ -z "$_targets" ]; then
+		for _mf in $(find "$INSTALLED_DIR" -maxdepth 1 -type f -name '*.meta' 2>/dev/null | sort); do
+			[ -f "$_mf" ] || continue
+			_targets="$_targets $(basename "$_mf" .meta)"
+		done
+	fi
+	_did=0
+	for _p in $_targets; do
+		is_installed "$_p" || continue
+		_iv=$(meta_field "$_p" Version)
+		_rv=$(idx_field "$_p" Version)
+		if [ -n "$_rv" ] && [ "$_rv" != "$_iv" ]; then
+			echo "Upgrading $_p: ${_iv:-?} -> $_rv"
+			INSTALL_SEEN=""
+			install_one "$_p" 1 || return 1
+			_did=1
+		fi
+	done
+	[ "$_did" -eq 1 ] || echo "All installed packages are up to date."
+	return 0
+}
+
+cmd_restore() {
+	ensure_dirs || return 1
+	if [ "$AUTO_RESTORE" != "1" ]; then
+		echo "wpkg: auto-restore disabled"
+		return 0
+	fi
+	if [ ! -s "$AUTO_LIST" ]; then
+		echo "wpkg: no saved packages to restore"
+		return 0
+	fi
+	[ -f "$INDEX_FILE" ] || cmd_update || return 1
+	while IFS= read -r _p || [ -n "$_p" ]; do
+		_p=$(printf '%s' "$_p" | tr -d ' \t\r')
+		case "$_p" in ''|\#*) continue ;; esac
+		valid_pkg_name "$_p" || continue
+		if ! is_installed "$_p"; then
+			INSTALL_SEEN=""
+			install_one "$_p" 0 || echo "wpkg: warning: failed to restore $_p" >&2
+		fi
+	done < "$AUTO_LIST"
+	return 0
+}
+
+cmd_set_repo() {
+	_url="$1"
+	_auto="${2:-$AUTO_RESTORE}"
+	if ! valid_repo_url "$_url"; then
+		echo "wpkg: invalid repository URL (must start with http://, https://, or file://)" >&2
+		return 1
+	fi
+	case "$_auto" in 0|1) ;; *) _auto="1" ;; esac
+	_dir=$(dirname "$USER_CONF")
+	mkdir -p "$_dir" 2>/dev/null || return 1
+	_tmp="${USER_CONF}.tmp.$$"
+	{
+		printf 'REPO_URL="%s"\n' "${_url%/}"
+		printf 'AUTO_RESTORE="%s"\n' "$_auto"
+	} > "$_tmp" && chmod 600 "$_tmp" && mv -f "$_tmp" "$USER_CONF"
+	echo "Saved repository configuration to $USER_CONF."
+	return 0
+}
+
+cmd_clean() {
+	ensure_dirs || return 1
+	find "$CACHE_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+	echo "Package cache cleaned."
+	return 0
+}
+
+json_esc() {
+	awk '
+		BEGIN { first = 1 }
+		{
+			if (!first) printf "\\n"
+			first = 0
+			gsub(/\\/, "\\\\")
+			gsub(/"/, "\\\"")
+			gsub(/\r/, "")
+			gsub(/\t/, "\\t")
+			printf "%s", $0
+		}
+	'
+}
+
+cmd_status_json() {
+	ensure_dirs || true
+	set -- $(get_tmp_kb)
+	_ttot="${1:-0}"; _tfree="${2:-0}"
+	case "$_ttot" in ''|*[!0-9]*) _ttot=0 ;; esac
+	case "$_tfree" in ''|*[!0-9]*) _tfree=0 ;; esac
+	_oused=$(du -sk "$OPT_DIR" 2>/dev/null | awk '{print $1}')
+	case "$_oused" in ''|*[!0-9]*) _oused=0 ;; esac
+	set -- $(get_jffs_kb)
+	_jtot="${1:-0}"; _jused="${2:-0}"
+	case "$_jtot" in ''|*[!0-9]*) _jtot=0 ;; esac
+	case "$_jused" in ''|*[!0-9]*) _jused=0 ;; esac
+	_icnt=0
+	[ -f "$INDEX_FILE" ] && _icnt=$(grep -c '^Package:' "$INDEX_FILE" 2>/dev/null || echo 0)
+
+	_erepo=$(printf '%s' "$REPO_URL" | json_esc)
+	printf '{"repo_url":"%s","auto_restore":"%s","tmp_total_kb":%s,"tmp_free_kb":%s,"opt_used_kb":%s,"jffs_total_kb":%s,"jffs_used_kb":%s,"index_count":%s,"installed":[' \
+		"$_erepo" "$AUTO_RESTORE" "$_ttot" "$_tfree" "$_oused" "$_jtot" "$_jused" "$_icnt"
+
+	_first=1
+	for _mf in $(find "$INSTALLED_DIR" -maxdepth 1 -type f -name '*.meta' 2>/dev/null | sort); do
+		[ -f "$_mf" ] || continue
+		_p=$(basename "$_mf" .meta)
+		_v=$(meta_field "$_p" Version | json_esc)
+		_sz=$(meta_field "$_p" Installed-Size)
+		case "$_sz" in ''|*[!0-9]*) _sz=0 ;; esac
+		_dp=$(meta_field "$_p" Depends | json_esc)
+		_ds=$(meta_field "$_p" Description | json_esc)
+		[ "$_first" -eq 1 ] && _first=0 || printf ','
+		printf '{"name":"%s","version":"%s","installed_kb":%s,"depends":"%s","description":"%s"}' \
+			"$(printf '%s' "$_p" | json_esc)" "$_v" "$_sz" "$_dp" "$_ds"
+	done
+	printf '],"available":['
+
+	if [ -f "$INDEX_FILE" ]; then
+		awk -v idir="$INSTALLED_DIR" '
+			function jesc(s) {
+				gsub(/\\/, "\\\\", s)
+				gsub(/"/, "\\\"", s)
+				gsub(/\r/, "", s)
+				gsub(/\t/, "\\t", s)
+				return s
+			}
+			BEGIN { RS=""; FS="\n"; first = 1 }
+			{
+				p=""; v=""; sz=0; isz=0; dp=""; ds=""
+				for (i=1; i<=NF; i++) {
+					line=$i; sub(/\r$/,"",line)
+					if (line ~ /^Package:/) { p=line; sub(/^Package:[ \t]*/,"",p) }
+					else if (line ~ /^Version:/) { v=line; sub(/^Version:[ \t]*/,"",v) }
+					else if (line ~ /^Size:/) { s=line; sub(/^Size:[ \t]*/,"",s); sz=s+0 }
+					else if (line ~ /^Installed-Size:/) { s=line; sub(/^Installed-Size:[ \t]*/,"",s); isz=s+0 }
+					else if (line ~ /^Depends:/) { dp=line; sub(/^Depends:[ \t]*/,"",dp) }
+					else if (line ~ /^Description:/) { ds=line; sub(/^Description:[ \t]*/,"",ds) }
+				}
+				if (p != "") {
+					inst = "false"; iver = ""
+					mf = idir "/" p ".meta"
+					while ((getline ml < mf) > 0) {
+						inst = "true"
+						nml = split(ml, mlines, "\n")
+						for (j = 1; j <= nml; j++) {
+							sub(/\r$/, "", mlines[j])
+							if (index(mlines[j], "Version:") == 1) {
+								iver = substr(mlines[j], 9)
+								sub(/^[ \t]+/, "", iver); sub(/[ \t]*$/, "", iver)
+							}
+						}
+					}
+					close(mf)
+					if (!first) printf ","
+					first = 0
+					printf "{\"name\":\"%s\",\"version\":\"%s\",\"size\":%d,\"installed_kb\":%d,\"depends\":\"%s\",\"description\":\"%s\",\"installed\":%s,\"installed_version\":\"%s\"}",
+						jesc(p), jesc(v), sz, isz, jesc(dp), jesc(ds), inst, jesc(iver)
+				}
+			}
+		' "$INDEX_FILE"
+	fi
+	printf '],"auto_list":['
+
+	_first=1
+	if [ -f "$AUTO_LIST" ]; then
+		while IFS= read -r _ap || [ -n "$_ap" ]; do
+			_ap=$(printf '%s' "$_ap" | tr -d ' \t\r')
+			case "$_ap" in ''|\#*) continue ;; esac
+			[ "$_first" -eq 1 ] && _first=0 || printf ','
+			printf '"%s"' "$(printf '%s' "$_ap" | json_esc)"
+		done < "$AUTO_LIST"
+	fi
+	printf ']}\n'
+}
+
+usage() {
+	cat <<EOF
+Usage: wpkg <command> [args...]
+
+Lightweight package manager for WAP610N (/opt -> /tmp/opt tmpfs).
+
+Commands:
+  update                         Download latest PACKAGES.index
+  list                           List available packages ([i]=installed)
+  list-installed                 List installed packages
+  search <keyword>               Search packages by name/description
+  info <pkg>                     Show package metadata
+  install [--no-save] <pkg>...   Install package(s) with dependency resolution
+  remove [--force] <pkg>...      Remove package(s) and check reverse deps
+  upgrade [pkg...]               Upgrade installed package(s)
+  restore                        Reinstall packages saved in auto.list
+  set-repo <url> [0|1]           Save repository URL & auto-restore flag
+  clean                          Clear package download cache
+  status [--json]                Show package & storage status
+  -h, --help                     Show this help and exit 0
+EOF
+}
+
+CMD="${1:-}"
+[ -n "$CMD" ] && shift
+
+case "$CMD" in
+	-h|--help|help) usage; exit 0 ;;
+	update) acquire_lock || exit 1; cmd_update ;;
+	list) cmd_list ;;
+	list-installed|installed) cmd_list_installed ;;
+	search) cmd_search "$@" ;;
+	info|show) cmd_info "$@" ;;
+	install|add) acquire_lock || exit 1; cmd_install "$@" ;;
+	remove|uninstall|del) acquire_lock || exit 1; cmd_remove "$@" ;;
+	upgrade) acquire_lock || exit 1; cmd_upgrade "$@" ;;
+	restore) acquire_lock || exit 1; cmd_restore ;;
+	set-repo) acquire_lock || exit 1; cmd_set_repo "$@" ;;
+	clean) acquire_lock || exit 1; cmd_clean ;;
+	status)
+		if [ "${1:-}" = "--json" ]; then
+			cmd_status_json
+		else
+			echo "Repo: $REPO_URL"
+			echo "Auto-restore: $AUTO_RESTORE"
+			cmd_list_installed
+		fi
+		;;
+	"") usage; exit 1 ;;
+	*) echo "wpkg: unknown command '$CMD' (run 'wpkg --help')" >&2; exit 1 ;;
+esac

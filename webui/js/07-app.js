@@ -1,7 +1,7 @@
 const P=[
   ['Status',pStatus,'status'],['Quick Setup',pQuick,'quick'],['LAN / DHCP',pNetwork,'network'],
   ['NAT & Firewall',pFirewall,'firewall'],['Wireless',pWireless,'wireless'],['Site Survey',pSurvey,'survey'],
-  ['Routing & QoS',pRouting,'routing'],['Diagnostics',pDiag,'diagnostics'],['System',pSystem,'system']
+  ['Routing & QoS',pRouting,'routing'],['Diagnostics',pDiag,'diagnostics'],['Packages',pPackages,'packages'],['System',pSystem,'system']
 ];
 function tabFromHash(){const h=(location.hash||'').replace(/^#/,'').toLowerCase(),idx=P.findIndex(x=>x[2]===h);return idx>=0?idx:0;}
 T=tabFromHash();
@@ -19,13 +19,14 @@ function setTab(idx){
     if(P[T][2]===tab){
       ren();
       if(tab==='diagnostics'&&S.logOut.indexOf('Click Refresh')===0)loadSysLog();
+      if(tab==='packages'&&!S.pkg)loadPkgs();
     }
   });
 }
 ['input','change'].forEach(ev=>$('mn').addEventListener(ev,e=>{
   const t=e.target;
   if(!t||!/INPUT|TEXTAREA|SELECT/.test(t.tagName))return;
-  if(['dgtool','logtype','wmmac','tzsel','acl_pick'].includes(t.id))return;
+  if(['dgtool','logtype','wmmac','tzsel','acl_pick','pkgq','pkgf'].includes(t.id))return;
   S.dirty=true;
 }));
 window.addEventListener('hashchange',()=>setTab(tabFromHash()));
@@ -39,7 +40,7 @@ function ren(){
   if(tab==='routing')togDdns();
 }
 document.cookie='ui=modern; path=/';
-refreshAll(true).then(()=>{ren();if(P[T][2]==='diagnostics'&&S.logOut.indexOf('Click Refresh')===0)loadSysLog();});
+refreshAll(true).then(()=>{ren();if(P[T][2]==='diagnostics'&&S.logOut.indexOf('Click Refresh')===0)loadSysLog();if(P[T][2]==='packages'&&!S.pkg)loadPkgs();});
 setInterval(()=>{S.upSec++;const e=$('ut');if(e)e.textContent=ut(S.upSec);},1000);
 setInterval(async()=>{
   if(pollBusy||!$('md').hidden||authPaused)return;

@@ -25,8 +25,9 @@ Checklist pengembangan dan stabilisasi firmware yang tersinkronisasi dengan bran
 | **Phase 6** | Live-HW Swarm Bug Hunt (`de432a22`, `a813ee50`, `d619dca9`) | 3 | 3 | Done (47 files, Verifier PASS) |
 | **Phase 7** | Code Structure & DX Refactor (`STB-01..04`, `DX-01..02`) | 6 | 6 | Done (29 files, `make dev-check` PASS) |
 | **Phase 8** | Full-Stack Low-Level Bug Hunt & Hardening (Kernel/C89/Runtime/QA) | 4 | 4 | Done on `testing` (CI + Live SSH Verify) |
-| **Phase 9** | Live-HW Quirk Fixes & BusyBox Familiar Linux Applet Suite | 4 | 4 | In Progress on `testing` |
-| **Total** | | **75** | **79** | |
+| **Phase 9** | Live-HW Quirk Fixes & BusyBox Familiar Linux Applet Suite | 4 | 4 | Done on `testing` (CI + Live SSH Verify) |
+| **Phase 10** | OpenSSL OCSP Fix, Pure Modern SPA, Native TLS 1.2 (`tlsget`) & `wpkg` Package Manager + WebUI | 5 | 5 | In Progress on `testing` |
+| **Total** | | **80** | **84** | |
 
 ---
 
@@ -150,3 +151,13 @@ Audit hardware fisik `192.168.0.1` dan perluasan utilitas Linux familiar pada Bu
 - [x] **P9-02** *(Symlink Hygiene & Ramdisk Free Blocks)*: hapus 19 symlink BusyBox mati dari `rootfs-star/`, bersihkan symlink `*busybox` lama otomatis di `apps/busybox-1.8.1/Makefile.MTLK`, cegah overwrite symlink di `devscripts/net-ver-mkrootfs.sh`, tambah `/var/spool/cron/crontabs` (`net-ver-mkrootfs.sh` & `etc/inittab`), dan gunakan `genext2fs -m 0 -N 1792` agar `df -h` menampilkan free space `/` yang nyata (bukan `0 / 100%`).
 - [x] **P9-03** *(Live-HW WPS, Init & Logging Fixes)*: cegah `WPS_PBC.sh` berjalan/trigger saat `NonProc_WPS_ActivateWPS=0` + debounce 3s (`HW-R1`); tambah guard FIFO `write_wps_fifo` di `mtlk_wps_cmd.tcl` (stop pembuatan file reguler korup `/tmp/WPS_CMD`); exit otomatis `mtlk_wps_msgloop.tcl` jika FIFO hilang 15s (stop orphan spin loop); `umask 077` & cleanup non-FIFO di `mtlk_init_wps.sh`; ganti `ps | grep` → `pidof` di `mtlk_init.sh` & `mtlk_init_wls_apps.sh` + guard `-x hostapd`; hilangkan duplikasi log `logread` di `diag_log.sh`.
 - [x] **P9-04** *(Shell UX, CLI Polish & QA Guards)*: rapikan `rootfs-star/etc/profile` (`PATH`, dynamic `PS1`, `PAGER=/usr/bin/less`, `HISTFILE=/tmp/.ash_history`, aliases `la`/`l`); perbaiki exit code `0` `--help` pada `flashdump`/`curl`/`nettest`; tambah section `help tools`; tambah BusyBox symlink consistency & `--help` checks di `devscripts/dev-check.sh` serta verifikasi 20 applet + 0 stale symlink di `docker/verify-firmware.sh`.
+
+---
+
+## Phase 10 — OpenSSL OCSP Fix, Pure Modern SPA, Native TLS 1.2 (`tlsget`) & `wpkg` Package Manager
+
+- [x] **P10-01** *(OpenSSL 0.9.8a `OCSP_SERVICELOC_it` Fix)*: hapus flag `no-ocsp` dari `apps/openssl-0.9.8a/Makefile.MTLK` (sebelumnya merusak `wpa_supplicant`, `wpa_passphrase`, dan `wsccmd`) dan perluas audit simbol di `docker/verify-firmware.sh` agar ikut memverifikasi simbol unresolved di `libcrypto.so.0.9.8` & `libssl.so.0.9.8`.
+- [x] **P10-02** *(Pure Modern SPA — Legacy GoAhead UI Removed)*: hapus aset WebUI klasik OEM (`station/`, `admin/`, `status/`, `wireless/`, `network/`, `image/`, `lang/`, `*.asp`, `linksys*.css`, `func.js`, `u-media.js`, `goahead_logo.gif` ≈ ~540 KB RAM hemat); sederhanakan `websHomePageHandler()` di `apps/WebServer/LINUX/main.c` untuk redirect `/` & semua `*.asp` ke `/index.html`; hapus link Classic UI di `webui/js/06-system.js` serta perbarui guard `net-ver-mkrootfs.sh` & `verify-firmware.sh`.
+- [x] **P10-03** *(Native TLS 1.2 `packages/tlsget` — BearSSL 0.6)*: bundle `bearssl-0.6.tar.gz` + 12 modern root CA (`ca_anchors.h`), buat `packages/tlsget/tlsget.c` C89 (`135 KB` stripped) dengan dukungan TLS 1.2, redirect `-L`, timeout `-m`, chunked decoding, clock fallback, dan `--sha256`; hubungkan `/bin/curl` `https://` ke `/usr/bin/tlsget`.
+- [x] **P10-04** *(`wpkg` Package Manager & `/opt -> /tmp/opt`)*: buat `rootfs-star/bin/wpkg` (POSIX `ash`, atomic lock, resolusi `Depends`, verifikasi SHA256/MD5, guard path aman, reverse-dep check, `auto.list` persistensi + boot restore hook di `mtlk_init_start.sh`, `status --json`), pindahkan `upnpd` dari base rootfs ke paket opsional `packages/repo/09-upnpd/`, dan tambah unit test `tests/test_wpkg.sh`.
+- [x] **P10-05** *(CI Package Repo & WebUI Packages Tab)*: buat 10 resep cross-compile di `packages/repo/` (`ncurses`, `htop`, `nano`, `libpcap`, `tcpdump`, `socat`, `strace`, `iperf`, `upnpd`, `http-serve`), workflow `.github/workflows/packages.yml` (publish ke GitHub Release `packages-v1`), backend CGI `wpkg.cgi`, dan tab WebUI `webui/js/06b-packages.js` (`#packages`).

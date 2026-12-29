@@ -115,7 +115,9 @@ show_hardware() {
 }
 
 show_tools() {
-    echo -e "${GREEN}[+] 🧰 FAMILIAR LINUX & BUSYBOX UTILITIES:${RESET}"
+    echo -e "${GREEN}[+] 🧰 FAMILIAR LINUX, PACKAGE MANAGER & TLS TOOLS:${RESET}"
+    echo -e "    ${BOLD}wpkg${RESET}                  - Package manager (${BOLD}update | list | install | remove | status${RESET})"
+    echo -e "    ${BOLD}tlsget${RESET}                - Native TLS 1.2 HTTPS fetcher & ${BOLD}--sha256${RESET} (BearSSL 0.6)"
     echo -e "    ${BOLD}diff / patch / ed${RESET}     - Compare files/dirs, apply unified diffs, line editor"
     echo -e "    ${BOLD}unzip / bzip2 / cpio${RESET}  - Archive tools (plus ${BOLD}ar${RESET}, ${BOLD}tar -j${RESET}, ${BOLD}lzmacat${RESET})"
     echo -e "    ${BOLD}crond / crontab${RESET}       - Scheduled jobs (${BOLD}/var/spool/cron/crontabs${RESET})"

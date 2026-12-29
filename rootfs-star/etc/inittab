@@ -17,7 +17,7 @@
 ::sysinit:/bin/mount -t proc proc /proc
 ::sysinit:/bin/mount -a
 ::sysinit:/bin/mount -o remount,rw /
-::sysinit:/bin/mkdir -p /tmp/var/run /tmp/var/log /tmp/var/lock /tmp/var/spool/cron/crontabs
+::sysinit:/bin/mkdir -p /tmp/var/run /tmp/var/log /tmp/var/lock /tmp/var/spool/cron/crontabs /tmp/opt/bin /tmp/opt/sbin /tmp/opt/lib /tmp/opt/share /tmp/opt/etc /tmp/opt/var/wpkg/installed /tmp/opt/var/wpkg/cache
 ::sysinit:/bin/mount -o bind /tmp/var /var
 ::sysinit:/bin/hostname -F /etc/hostname
 ::sysinit:/sbin/ifconfig lo 127.0.0.1 up
