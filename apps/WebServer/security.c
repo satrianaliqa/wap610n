@@ -260,7 +260,7 @@ int IPtoMAC(const char* ip, char* mac, unsigned int mac_len)
 				continue;
 
 			if (sscanf(buff, "%29s %29s %29s %29s", ipaddr, tmp1, tmp2, macaddr) == 4) {
-				if (ipaddr[0] != '\0' && strcmp(ipaddr, ip) == 0)
+				if (ipaddr[0] != '\0' && strcmp(ipaddr, ip) == 0 && strcmp(tmp2, "0x0") != 0)
 				{
 					strncpy(mac, macaddr, mac_len - 1); // In case we have multiple entries, we take the last which is the most updated.
 					mac[mac_len - 1] = '\0';
@@ -350,12 +350,22 @@ int websSecurityHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 	}
 
 	/* Enforce wireless management block regardless of credential state */
+	{
+		extern void websSyncConfigFromDiskIfChanged(void);
+		websSyncConfigFromDiskIfChanged();
+	}
 	MT_Get_Param("WirelessMgmtEnabled", wirelessMgmtDisabled, sizeof(wirelessMgmtDisabled) - 1);
 	wirelessMgmtDisabled[sizeof(wirelessMgmtDisabled) - 1] = '\0';
 	if (strcmp(wirelessMgmtDisabled, "0") == 0 && isIPFromWLS(wp->ipaddr))
 	{
 		websError(wp, 403, T("Access Denied\nWireless management is forbidden"));
 		return 1;
+	}
+
+	/* Add for HNAP support - U-Media Ricky Cao */
+	/* Only skip GoAhead Basic Auth when the URL path itself is /HNAP1 (HNAP handler enforces its own Basic Auth) */
+	if (path != NULL && (gstrcmp(path, T("/HNAP1")) == 0 || gstrncmp(path, T("/HNAP1/"), 7) == 0)){
+		return 0;
 	}
 
 	MT_Get_Param(MTSECURITY_USER_NAME_VAR_NAME, MTuserName, sizeof(MTuserName) - 1);
@@ -403,12 +413,6 @@ int websSecurityHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
  *	Get the access limit for the URL.  Exit if none found. By default, all pages require user name and password.
  */
 	accessLimit = url; /* umGetAccessLimit(path); */
-
-	/* Add for HNAP support - U-Media Ricky Cao */
-	/* Only skip GoAhead Basic Auth when the URL path itself is /HNAP1 (HNAP handler enforces its own Basic Auth) */
-	if (path != NULL && (gstrcmp(path, T("/HNAP1")) == 0 || gstrncmp(path, T("/HNAP1/"), 7) == 0)){
-		return 0;
-	}
 	
 	if (accessLimit == NULL) {
 		return 0;
@@ -533,7 +537,8 @@ void websSetPassword(char_t *password)
 {
 	a_assert(password);
 
-	gstrncpy(websPassword, password, TSZ(websPassword));
+	gstrncpy(websPassword, password, TSZ(websPassword) - 1);
+	websPassword[TSZ(websPassword) - 1] = '\0';
 }
 
 /******************************************************************************/

@@ -123,7 +123,7 @@ int main(int argc, char **argv)
 	umask(0077);
 	websDiag("startup");
 
-	firewallReloadID = msgget(FIREWALL_RELOAD_KEY, IPC_CREAT | 0666);
+	firewallReloadID = msgget(FIREWALL_RELOAD_KEY, IPC_CREAT | 0600);
 	if (firewallReloadID == -1) {
 		printf("goahead: Create firewall reload message queue fail!\n");
 		perror("msgget");
@@ -215,8 +215,12 @@ int main(int argc, char **argv)
 		if (ReParseOnLoad == 1) {
 			ReParseOnLoad = 0;
 			debug_printf("CatchSIG: Reload flash content in the Web Server.\n");
+			websSyncConfigFromDiskIfChanged();
 			loadConfigFromFile("/mnt/jffs2/wlan0.conf");
 			loadConfigFromFile("/mnt/jffs2/sys.conf");
+			if (access("/tmp/sys.conf", R_OK) == 0) {
+				loadConfigFromFile("/tmp/sys.conf");
+			}
 			MT_ParseOnLoad();
 			chmod("/tmp/web_env.tmp", 0600);
 			websSyncShadowFromSysConf();
@@ -517,20 +521,17 @@ void defaultTraceHandler(int level, char_t *buf)
 
 char_t *websGetCgiCommName(void)
 {
-	char_t	*pname1, *pname2;
-	char_t	fallbackBuf[128];
-	static int cgiCounter = 0;
+	char_t	tmpl[64];
+	int		tfd;
 
-	pname1 = tempnam(NULL, T("cgi"));
-	if (pname1 == NULL) {
-		snprintf(fallbackBuf, sizeof(fallbackBuf), "/tmp/cgi_%d_%d", (int)getpid(), ++cgiCounter);
-		fallbackBuf[sizeof(fallbackBuf) - 1] = '\0';
-		pname2 = bstrdup(B_L, fallbackBuf);
-	} else {
-		pname2 = bstrdup(B_L, pname1);
-		free(pname1);
+	snprintf(tmpl, sizeof(tmpl), "/tmp/cgi_XXXXXX");
+	tmpl[sizeof(tmpl) - 1] = '\0';
+	tfd = mkstemp(tmpl);
+	if (tfd >= 0) {
+		close(tfd);
+		return bstrdup(B_L, tmpl);
 	}
-	return pname2;
+	return bstrdup(B_L, T("/tmp/cgi_fallback"));
 }
 
 /******************************************************************************/
@@ -541,14 +542,21 @@ char_t *websGetCgiCommName(void)
 int websLaunchCgiProc(char_t *cgiPath, char_t **argp, char_t **envp,
 					  char_t *stdIn, char_t *stdOut)
 {
-	int	pid, fdin, fdout, rc, fd;
+	int	pid, fdin, fdout, rc;
+	struct stat stIn, stOut;
 	const char errMsg[] = "content-type: text/html\n\nExecution of cgi process failed\n";
+
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
 
 	debug_printf("websLaunchCgiProc: Into websLaunchCgiProc pid=%d\n", getpid());
 
 	fdin = fdout = rc = -1;
-	if ((fdin = open(stdIn, O_RDONLY | O_CREAT, 0600)) < 0 ||
-		(fdout = open(stdOut, O_WRONLY | O_CREAT | O_TRUNC, 0600)) < 0) {
+	if ((fdin = open(stdIn, O_RDONLY | O_NOFOLLOW)) < 0 ||
+		(fdout = open(stdOut, O_WRONLY | O_TRUNC | O_NOFOLLOW)) < 0 ||
+		fstat(fdin, &stIn) != 0 || !S_ISREG(stIn.st_mode) ||
+		fstat(fdout, &stOut) != 0 || !S_ISREG(stOut.st_mode)) {
 		if (fdin >= 0) {
 			close(fdin);
 		}
@@ -563,14 +571,17 @@ int websLaunchCgiProc(char_t *cgiPath, char_t **argp, char_t **envp,
 	rc = pid = fork();
 	if (pid == 0) {
 		/* Child process: restore default signals, redirect stdio, close inherited FDs */
-		signal(SIGPIPE, SIG_DFL);
-		signal(SIGCHLD, SIG_DFL);
-		if (dup2(fdin, 0) == -1 || dup2(fdout, 1) == -1) {
+		int tmpOut = fdout;
+		if (tmpOut == 0) {
+			tmpOut = dup(fdout);
+			if (tmpOut < 0) {
+				_exit(127);
+			}
+		}
+		if (dup2(fdin, 0) == -1 || dup2(tmpOut, 1) == -1) {
 			_exit(127);
 		}
-		for (fd = 3; fd < 256; fd++) {
-			close(fd);
-		}
+		websCloseInheritedFds();
 		gchdir(MT_WebRootDir);
 
 		execve(cgiPath, argp, envp);

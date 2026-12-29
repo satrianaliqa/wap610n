@@ -338,7 +338,11 @@ void *MT_BurnAndVerifyImage(void* data)
 		pthread_mutex_lock(&gBurnLock);
 		gMTBurnParams.precentComplete = -1;
 		gMTBurnParams.burnState = error_e;
-		sprintf(gMTBurnParams.errorMessage,T("Error : Error verifying image at location %d<br>ferror=%d"), locVerify, ferror_val);
+		if (gMTBurnParams.errorMessage[0] == '\0') {
+			snprintf(gMTBurnParams.errorMessage, sizeof(gMTBurnParams.errorMessage),
+				T("Error : Error verifying image at location %d<br>ferror=%d"), locVerify, ferror_val);
+			gMTBurnParams.errorMessage[sizeof(gMTBurnParams.errorMessage) - 1] = '\0';
+		}
 		pthread_mutex_unlock(&gBurnLock);
 		unlink("/var/firmware_upgrading");
 	}
@@ -432,10 +436,8 @@ static void writeProcOrFlagFile(const char *filePath, const char *val)
 void upldForm(webs_t wp, char_t * path, char_t * query) {
     FILE *       fp = NULL;
     char_t *     fn = NULL;
-    char_t *     bn = NULL;
 	char_t *     mw = NULL;
 	char_t *	 cf = NULL;
-	char_t *     fnonly;
 	int			 configurationfile;
     int          locWrite;
     int          numLeft;
@@ -443,13 +445,12 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 	int			 maxWrite;
 	size_t		 i=0;
 	char_t		 redirectPage[256];
-	char_t		 currentPath[FNAMESIZE];
 	char_t		 targetFile[FNAMESIZE];
 	int			 configHeaderValid = 1;
 	int			 writeFailed = 0;
 	int 		rebootNeed=0;
 	pid_t		pid;
-	int			fd;
+	int			tmpFd = -1;
 	
     a_assert(websValid(wp));
     websHeader(wp);
@@ -457,7 +458,14 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 	mw = websGetVar(wp, T("uploadSizeLimit"), T("0"));
 	cf = websGetVar(wp, T("configurationfile"), T("0"));
 	configurationfile = atoi(cf);
-	if (configurationfile && (gMTBurnParams.burnState > error_e || isWaitOtherProcessBusy() != 0)) {
+	if (!configurationfile) {
+		wp->flags &= ~WEBS_KEEP_ALIVE;
+		websWrite(wp, T("Error : Unsupported upload mode<br>"));
+		websFooter(wp);
+		websDone(wp, 400);
+		return;
+	}
+	if (gMTBurnParams.burnState > error_e || isWaitOtherProcessBusy() != 0) {
 		wp->flags &= ~WEBS_KEEP_ALIVE;
 		snprintf(redirectPage, sizeof(redirectPage), T("admin/management.asp?error=Another+operation+is+in+progress"));
 		redirectPage[sizeof(redirectPage) - 1] = '\0';
@@ -472,75 +480,25 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 	} else if (maxWrite > 65536) {
 		maxWrite = 65536;
 	}
-    bn = websGetVar(wp, T("remote_filename"), T(""));
-
-	if (configurationfile)
-	{
-#if defined(WIN)
-		bn = "C:\\configfile.cfg";
-#else
-		bn = "/tmp/configfile.cfg";
-#endif
-	}
-	else
-	{
-		/* [BUG-02] Disallow arbitrary user-controlled remote_filename to overwrite system binaries */
-		bn = "/tmp/configfile.cfg";
-	}
-
-    fn = websGetVar(wp, T("filename"), T(""));
+	fn = websGetVar(wp, T("filename"), T(""));
 	if (!fn || strlen(fn)==0)
 	{
 		fn = websGetVar(wp,T("reload_filename"),T(""));
 	}
-    if ((!bn || strlen(bn) == 0) && fn != NULL && *fn != '\0') {
-        if ((int)(bn = gstrrchr(fn, '/') + 1) == 1) {
-            if ((int)(bn = gstrrchr(fn, '\\') + 1) == 1) {
-                bn = fn;
-            }
-        }
-    }
-
-	// Check if the target file is actually a file or a folder
-	ggetcwd(currentPath,256);
-	strcpy(targetFile,bn);
-	for (i=0;i<strlen(targetFile);i++)
-	{
-		if (targetFile[i]=='\\')
-			targetFile[i]='/';
+	snprintf(targetFile, sizeof(targetFile), "%s", "/tmp/cfg_XXXXXX");
+	targetFile[sizeof(targetFile) - 1] = '\0';
+	tmpFd = mkstemp(targetFile);
+	if (tmpFd < 0) {
+		snprintf(redirectPage, sizeof(redirectPage), T("admin/management.asp?error=Cannot+create+temp+file"));
+		redirectPage[sizeof(redirectPage) - 1] = '\0';
+		MT_WriteRedirectScript(wp, redirectPage);
+		websFooter(wp);
+		websDone(wp, 200);
+		return;
 	}
-	for (i=0;i<strlen(fn);i++)
-	{
-		if (fn[i]=='\\')
-			fn[i]='/';
-	}
+	close(tmpFd);
 
-
-	if (!gchdir(bn))
-	{
-		gchdir(currentPath);
-		if (targetFile[strlen(targetFile)-1] != '/')
-			strcat (targetFile,"/");
-		fnonly = gstrrchr(fn,'/'); 
-		if (fnonly)
-		{
-			if (fnonly[0] == '/')
-				fnonly++;
-			strcat(targetFile,fnonly);
-		}
-		else
-		{
-			strcat(targetFile,fn);
-		}
-	}
-
-
-	if (!configurationfile)
-	{
-		websWrite(wp, T("Size = %d bytes<br>"), wp->FileContentLen);
-	}
-
-    if ((fp = fopen((targetFile == NULL ? "upldForm.bin" : targetFile), "w+b")) == NULL) 
+	if ((fp = fopen(targetFile, "w+b")) == NULL) 
 	{
 		for (i=0;i<strlen(targetFile);i++)
 		{
@@ -692,17 +650,25 @@ void upldForm(webs_t wp, char_t * path, char_t * query) {
 			websDone(wp, 200);
 			debug_printf("upldForm: Leave here.(1) (pid=%d)\n", getpid());
 		} else {
-			signal(SIGCHLD, SIG_DFL);
-			signal(SIGPIPE, SIG_DFL);
-			for (fd = 3; fd < 256; fd++) {
-				close(fd);
-			}
+			extern void websCloseInheritedFds(void);
+			websCloseInheritedFds();
+			wp->sid = -1;
 			debug_printf("upldForm: fork 2: pid is %d\n", getpid());
 			system("echo 2 > /dev/gpio2");
-			loadConfigFromFile(targetFile);
-			unlink(targetFile);
-			commitToFlash(wp, path, query);
-			websPreserveCustomSysConf(NULL);
+			if (system("/bin/config_lock.sh $$ >/dev/null 2>&1") == 0) {
+				loadConfigFromFile(targetFile);
+				unlink(targetFile);
+				commitToFlash(wp, path, query);
+				websPreserveCustomSysConf(NULL);
+				system("/bin/config_unlock.sh $$ >/dev/null 2>&1");
+			} else {
+				loadConfigFromFile(targetFile);
+				unlink(targetFile);
+				commitToFlash(wp, path, query);
+				websPreserveCustomSysConf(NULL);
+			}
+			system("cp -f /mnt/jffs2/sys.conf /tmp/sys.conf.tmp.$$ >/dev/null 2>&1 && chmod 600 /tmp/sys.conf.tmp.$$ >/dev/null 2>&1 && mv -f /tmp/sys.conf.tmp.$$ /tmp/sys.conf >/dev/null 2>&1 || rm -f /tmp/sys.conf.tmp.$$");
+			system("cp -f /mnt/jffs2/wlan0.conf /tmp/wlan0.conf.tmp.$$ >/dev/null 2>&1 && chmod 600 /tmp/wlan0.conf.tmp.$$ >/dev/null 2>&1 && mv -f /tmp/wlan0.conf.tmp.$$ /tmp/wlan0.conf >/dev/null 2>&1 || rm -f /tmp/wlan0.conf.tmp.$$");
 			system("/bin/config_save.sh >/dev/null 2>&1");
 			debug_printf("upldForm: Leave here.(2) (pid=%d)\n", getpid());
 			system("sleep 3 ; reboot &");
@@ -1204,7 +1170,7 @@ void formDumpFirmware(webs_t wp, char_t * path, char_t * query)
 		if (socketFlush(wp->sid) < 0) {
 			goto dump_done;
 		}
-		if (ringqLen(&sp->outBuf) == 0 || sockFd < 0) {
+		if (ringqLen(&sp->outBuf) == 0 || sockFd < 0 || sockFd >= FD_SETSIZE) {
 			break;
 		}
 		FD_ZERO(&wfds);
@@ -1220,44 +1186,66 @@ void formDumpFirmware(webs_t wp, char_t * path, char_t * query)
 		}
 	}
 
-	if (sockFd >= 0) {
-		while ((n = fread(buff, 1, sizeof(buff), fp)) > 0) {
-			size_t written = 0;
-			while (written < n) {
-				fd_set wfds;
-				struct timeval tv;
-				int selRet;
-				ssize_t w;
+	if (sockFd >= 0 && sockFd < FD_SETSIZE) {
+		unsigned long totalSent = 0;
+		while (totalSent < dumpSize) {
+			size_t want = sizeof(buff);
+			if ((unsigned long)want > dumpSize - totalSent) {
+				want = (size_t)(dumpSize - totalSent);
+			}
+			n = fread(buff, 1, want, fp);
+			if (n == 0) {
+				break;
+			}
+			{
+				size_t written = 0;
+				while (written < n) {
+					fd_set wfds;
+					struct timeval tv;
+					int selRet;
+					ssize_t w;
 
-				FD_ZERO(&wfds);
-				FD_SET(sockFd, &wfds);
-				tv.tv_sec = 10;
-				tv.tv_usec = 0;
+					FD_ZERO(&wfds);
+					FD_SET(sockFd, &wfds);
+					tv.tv_sec = 10;
+					tv.tv_usec = 0;
 
-				selRet = select(sockFd + 1, NULL, &wfds, NULL, &tv);
-				if (selRet < 0 && errno == EINTR) {
-					continue;
-				}
-				if (selRet <= 0) {
-					goto dump_done;
-				}
-
-				w = write(sockFd, buff + written, n - written);
-				if (w < 0) {
-					if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+					selRet = select(sockFd + 1, NULL, &wfds, NULL, &tv);
+					if (selRet < 0 && errno == EINTR) {
 						continue;
 					}
-					goto dump_done;
+					if (selRet <= 0) {
+						goto dump_done;
+					}
+
+					w = write(sockFd, buff + written, n - written);
+					if (w < 0) {
+						if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+							continue;
+						}
+						goto dump_done;
+					}
+					if (w == 0) {
+						goto dump_done;
+					}
+					written += (size_t)w;
 				}
-				if (w == 0) {
-					goto dump_done;
-				}
-				written += (size_t)w;
+				totalSent += (unsigned long)written;
 			}
 		}
 	} else {
-		while ((n = fread(buff, 1, sizeof(buff), fp)) > 0) {
+		unsigned long totalSent = 0;
+		while (totalSent < dumpSize) {
+			size_t want = sizeof(buff);
+			if ((unsigned long)want > dumpSize - totalSent) {
+				want = (size_t)(dumpSize - totalSent);
+			}
+			n = fread(buff, 1, want, fp);
+			if (n == 0) {
+				break;
+			}
 			if (websWriteBlock(wp, buff, n) < 0) break;
+			totalSent += (unsigned long)n;
 		}
 	}
 

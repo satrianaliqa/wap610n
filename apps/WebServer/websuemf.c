@@ -133,9 +133,12 @@ int emfSchedCallback(int delay, emfSchedProc *proc, void *arg)
 	s->schedid = schedid;
 
 /*
- *	Round the delay up to seconds.
+ *	Round the delay up to seconds using monotonic clock (immune to NTP jumps).
  */
-	s->at = ((delay + 500) / 1000) + time(0);
+	{
+		extern long websReadMonotonicSec(void);
+		s->at = (time_t)(((delay + 500) / 1000) + websReadMonotonicSec());
+	}
 
 	return schedid;
 }
@@ -153,7 +156,10 @@ void emfReschedCallback(int schedid, int delay)
 		(s = sched[schedid]) == NULL) {
 		return;
 	}
-	s->at = ((delay + 500) / 1000) + time(0);
+	{
+		extern long websReadMonotonicSec(void);
+		s->at = (time_t)(((delay + 500) / 1000) + websReadMonotonicSec());
+	}
 }
 
 /******************************************************************************/
@@ -197,21 +203,25 @@ void emfSchedProcess()
 	}
 
 	schedid = next;
-	for (;;) {
-		if ((s = sched[schedid]) != NULL &&	(int)s->at <= (int)time(0)) {
-			TimerProc(schedid);
-			next = schedid + 1;
-			return;
-		}
-		if (++schedid >= schedMax) {
-			schedid = 0;
-		}
-		if (schedid == next) {
+	{
+		extern long websReadMonotonicSec(void);
+		long nowMono = websReadMonotonicSec();
+		for (;;) {
+			if ((s = sched[schedid]) != NULL && (long)s->at <= nowMono) {
+				TimerProc(schedid);
+				next = schedid + 1;
+				return;
+			}
+			if (++schedid >= schedMax) {
+				schedid = 0;
+			}
+			if (schedid == next) {
 /*
  *			We've gone all the way through the queue without finding 
  *			anything to do so just return.
  */
 			return;
+		}
 		}
 	}
 }

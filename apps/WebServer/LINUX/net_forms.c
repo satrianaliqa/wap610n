@@ -130,7 +130,6 @@ void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 	char *paramNames[10];
 	int paramCount;
 	pid_t pid;
-	int fd;
 
 	(void)path;
 	(void)query;
@@ -198,11 +197,7 @@ void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 		return;
 	}
 
-	signal(SIGCHLD, SIG_DFL);
-	signal(SIGPIPE, SIG_DFL);
-	for (fd = 3; fd < 256; fd++) {
-		close(fd);
-	}
+	websCloseInheritedFds();
 	waitRedirectPage();
 	stopWPS_PBC();
 
@@ -219,15 +214,24 @@ void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 		MT_Set_Param("subnet_lan", lanSubnet, 1);
 		paramNames[paramCount++] = "subnet_lan";
 	}
-	if (gateway[0] != '\0') {
+	if (strcmp(ipConfigMethod, "1") == 0 && gateway[0] == '\0') {
+		MT_Set_Param("default_gw", "0.0.0.0", 1);
+		paramNames[paramCount++] = "default_gw";
+	} else if (gateway[0] != '\0') {
 		MT_Set_Param("default_gw", gateway, 1);
 		paramNames[paramCount++] = "default_gw";
 	}
-	if (priDns[0] != '\0') {
+	if (strcmp(ipConfigMethod, "1") == 0 && priDns[0] == '\0') {
+		MT_Set_Param("DHCPDDNS1", "", 1);
+		paramNames[paramCount++] = "DHCPDDNS1";
+	} else if (priDns[0] != '\0') {
 		MT_Set_Param("DHCPDDNS1", priDns, 1);
 		paramNames[paramCount++] = "DHCPDDNS1";
 	}
-	if (secDns[0] != '\0') {
+	if (strcmp(ipConfigMethod, "1") == 0 && secDns[0] == '\0') {
+		MT_Set_Param("DHCPDDNS2", "", 1);
+		paramNames[paramCount++] = "DHCPDDNS2";
+	} else if (secDns[0] != '\0') {
 		MT_Set_Param("DHCPDDNS2", secDns, 1);
 		paramNames[paramCount++] = "DHCPDDNS2";
 	}
@@ -238,11 +242,11 @@ void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 	MT_Set_Param("auto_network_type", "0", 1);
 	paramNames[paramCount++] = "auto_network_type";
 
-	doSystem("if [ -x /bin/config_lock.sh ]; then /bin/config_lock.sh %d >/dev/null 2>&1; fi", (int)getpid());
+	doSystem("if [ -x /bin/config_lock.sh ]; then /bin/config_lock.sh %d >/dev/null 2>&1 || exit 1; fi", (int)getpid());
 	MT_WriteConfFiles(paramCount, paramNames);
 	websPreserveCustomSysConfKeys();
-	doSystem("cp -f /mnt/jffs2/sys.conf /tmp/sys.conf >/dev/null 2>&1; "
-	         "[ -s /mnt/jffs2/wlan0.conf ] && cp -f /mnt/jffs2/wlan0.conf /tmp/wlan0.conf >/dev/null 2>&1; "
+	doSystem("cp -f /mnt/jffs2/sys.conf /tmp/sys.conf.tmp.$$ >/dev/null 2>&1 && chmod 600 /tmp/sys.conf.tmp.$$ >/dev/null 2>&1 && mv -f /tmp/sys.conf.tmp.$$ /tmp/sys.conf >/dev/null 2>&1 || rm -f /tmp/sys.conf.tmp.$$; "
+	         "[ -s /mnt/jffs2/wlan0.conf ] && cp -f /mnt/jffs2/wlan0.conf /tmp/wlan0.conf.tmp.$$ >/dev/null 2>&1 && chmod 600 /tmp/wlan0.conf.tmp.$$ >/dev/null 2>&1 && mv -f /tmp/wlan0.conf.tmp.$$ /tmp/wlan0.conf >/dev/null 2>&1 || rm -f /tmp/wlan0.conf.tmp.$$; "
 	         "if [ -x /bin/config_unlock.sh ]; then /bin/config_unlock.sh %d >/dev/null 2>&1; fi",
 	         (int)getpid());
 	submitToFlash();
@@ -275,6 +279,8 @@ void safeFormNetworkBasic(webs_t wp, char_t *path, char_t *query)
 			}
 			if (gateway[0] != '\0' && strcmp(gateway, "0.0.0.0") != 0 && strcmp(gateway, lanIP) != 0) {
 				doSystem("route del default >/dev/null 2>&1; route add default gw %s dev br0", gateway);
+			} else {
+				doSystem("route del default dev br0 >/dev/null 2>&1");
 			}
 			{
 				FILE *rf = fopen("/tmp/resolv.conf", "w");
@@ -327,7 +333,6 @@ void safeFormWirelessBasic(webs_t wp, char_t *path, char_t *query)
 	int i;
 	int isApMode;
 	pid_t pid;
-	int fd;
 
 	(void)path;
 	(void)query;
@@ -420,11 +425,7 @@ void safeFormWirelessBasic(webs_t wp, char_t *path, char_t *query)
 		return;
 	}
 
-	signal(SIGCHLD, SIG_DFL);
-	signal(SIGPIPE, SIG_DFL);
-	for (fd = 3; fd < 256; fd++) {
-		close(fd);
-	}
+	websCloseInheritedFds();
 	waitRedirectPage();
 	stopWPS_PBC();
 
@@ -562,11 +563,11 @@ void safeFormWirelessBasic(webs_t wp, char_t *path, char_t *query)
 		paramNames[paramCount++] = "EEPROMCountryValid";
 	}
 
-	doSystem("if [ -x /bin/config_lock.sh ]; then /bin/config_lock.sh %d >/dev/null 2>&1; fi", (int)getpid());
+	doSystem("if [ -x /bin/config_lock.sh ]; then /bin/config_lock.sh %d >/dev/null 2>&1 || exit 1; fi", (int)getpid());
 	MT_WriteConfFiles(paramCount, paramNames);
 	websPreserveCustomSysConfKeys();
-	doSystem("[ -s /mnt/jffs2/sys.conf ] && cp -f /mnt/jffs2/sys.conf /tmp/sys.conf >/dev/null 2>&1; "
-	         "cp -f /mnt/jffs2/wlan0.conf /tmp/wlan0.conf >/dev/null 2>&1; "
+	doSystem("[ -s /mnt/jffs2/sys.conf ] && cp -f /mnt/jffs2/sys.conf /tmp/sys.conf.tmp.$$ >/dev/null 2>&1 && chmod 600 /tmp/sys.conf.tmp.$$ >/dev/null 2>&1 && mv -f /tmp/sys.conf.tmp.$$ /tmp/sys.conf >/dev/null 2>&1 || rm -f /tmp/sys.conf.tmp.$$; "
+	         "cp -f /mnt/jffs2/wlan0.conf /tmp/wlan0.conf.tmp.$$ >/dev/null 2>&1 && chmod 600 /tmp/wlan0.conf.tmp.$$ >/dev/null 2>&1 && mv -f /tmp/wlan0.conf.tmp.$$ /tmp/wlan0.conf >/dev/null 2>&1 || rm -f /tmp/wlan0.conf.tmp.$$; "
 	         "if [ -x /bin/config_unlock.sh ]; then /bin/config_unlock.sh %d >/dev/null 2>&1; fi",
 	         (int)getpid());
 	submitToFlash();

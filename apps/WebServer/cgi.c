@@ -41,6 +41,7 @@ typedef struct {				/* Struct for CGI tasks which have completed */
 	int		handle;				/* process handle of the task */
 	long	fplacemark;			/* seek location for CGI output file */
 	int		headerSent;			/* non-zero once HTTP status line emitted */
+	long	startMonoSec;		/* monotonic start time for timeout enforcement */
 	char_t  *cgiWebVarFile;
 } cgiRec;
 static cgiRec	**cgiList;		/* hAlloc chain list of wp's to be closed */
@@ -115,7 +116,7 @@ int websCgiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 	gstrncpy(cgiBuf, path, TSZ(cgiBuf) - 1);
 	cgiBuf[TSZ(cgiBuf) - 1] = '\0';
 	if ((cgiName = gstrchr(&cgiBuf[1], '/')) == NULL) {
-		websError(wp, 200, T("Missing CGI name"));
+		websError(wp, 400, T("Missing CGI name"));
 		return 1;
 	}
 	cgiName++;
@@ -123,7 +124,7 @@ int websCgiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 		*cp = '\0';
 	}
 	if (gstrstr(cgiName, "..") != NULL) {
-		websError(wp, 200, T("Access Denied"));
+		websError(wp, 403, T("Access Denied"));
 		return 1;
 	}
 	/* [BUG-12] Restrict CGI path: only execute scripts from cgi-bin directory */
@@ -240,20 +241,12 @@ int websCgiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 		return 1;
 	}
 	n = 0;
-	fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("PATH"), T("/sbin:/bin:/usr/sbin:/usr/bin"));
-	n++;
-	fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("PATH_TRANSLATED"), cgiPath);
-	n++;
-	fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("SCRIPT_NAME"), cgiName);
-	n++;
-	fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("CGI_WEB_VAR_FILE"), cgiWebVars);
-	n++;
-	fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("REMOTE_USER"),
-		wp->userName ? wp->userName : T(""));
-	n++;
-	fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("AUTH_TYPE"),
-		wp->authType ? wp->authType : T(""));
-	n++;
+	if (fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("PATH"), T("/sbin:/bin:/usr/sbin:/usr/bin")) >= 0 && envp[n] != NULL) n++;
+	if (fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("PATH_TRANSLATED"), cgiPath) >= 0 && envp[n] != NULL) n++;
+	if (fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("SCRIPT_NAME"), cgiName) >= 0 && envp[n] != NULL) n++;
+	if (fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("CGI_WEB_VAR_FILE"), cgiWebVars) >= 0 && envp[n] != NULL) n++;
+	if (fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("REMOTE_USER"), wp->userName ? wp->userName : T("")) >= 0 && envp[n] != NULL) n++;
+	if (fmtAlloc(envp + n, FNAMESIZE, T("%s=%s"), T("AUTH_TYPE"), wp->authType ? wp->authType : T("")) >= 0 && envp[n] != NULL) n++;
 
 	for (s = symFirst(wp->cgiVars); s != NULL; s = symNext(wp->cgiVars)) {
 		if (s->content.valid && s->content.type == string &&
@@ -356,6 +349,10 @@ int websCgiHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 			cgip->wp = wp;
 			cgip->fplacemark = 0;
 			cgip->headerSent = 0;
+			{
+				extern long websReadMonotonicSec(void);
+				cgip->startMonoSec = websReadMonotonicSec();
+			}
 			fmtAlloc(&cgip->cgiWebVarFile, gstrlen(cgiWebVars) + 1, T("%s"), cgiWebVars);
 			websTimeoutCancel(wp);
 		}
@@ -452,6 +449,7 @@ static void websCgiGatherOutput(cgiRec *cgip, int finalPass)
 							if (nRead > lineLen) {
 								if (websWriteBlock(wp, cgiBuf + lineLen, nRead - lineLen) < 0) {
 									gclose(fdout);
+									websDone(wp, 0);
 									return;
 								}
 								cgip->fplacemark += (nRead - lineLen);
@@ -460,6 +458,7 @@ static void websCgiGatherOutput(cgiRec *cgip, int finalPass)
 							websWrite(wp, T("HTTP/1.0 200 OK\r\n"));
 							if (websWriteBlock(wp, cgiBuf, nRead) < 0) {
 								gclose(fdout);
+								websDone(wp, 0);
 								return;
 							}
 							cgip->fplacemark += nRead;
@@ -471,6 +470,7 @@ static void websCgiGatherOutput(cgiRec *cgip, int finalPass)
 					websWrite(wp, T("HTTP/1.0 200 OK\r\n"));
 					if (websWriteBlock(wp, cgiBuf, nRead) < 0) {
 						gclose(fdout);
+						websDone(wp, 0);
 						return;
 					}
 					cgip->fplacemark += nRead;
@@ -478,6 +478,7 @@ static void websCgiGatherOutput(cgiRec *cgip, int finalPass)
 			}
 			while ((nRead = gread(fdout, cgiBuf, FNAMESIZE)) > 0) {
 				if (websWriteBlock(wp, cgiBuf, nRead) < 0) {
+					websDone(wp, 0);
 					break;
 				}
 				cgip->fplacemark += nRead;
@@ -505,7 +506,18 @@ void websCgiCleanup()
 #endif
 	for (cid = 0; cid < cgiMax; cid++) {
 		if ((cgip = cgiList[cid]) != NULL) {
+			extern long websReadMonotonicSec(void);
 			wp = cgip->wp;
+			if (cgip->startMonoSec > 0 && (websReadMonotonicSec() - cgip->startMonoSec) > 60L) {
+				if (cgip->handle > 1) {
+					kill((pid_t)cgip->handle, SIGKILL);
+				}
+				if (websValid(wp) && !cgip->headerSent) {
+					websError(wp, 504, T("CGI Gateway Timeout"));
+					cgip->headerSent = 1;
+				}
+				cgip->startMonoSec = 0;
+			}
 			if (!websValid(wp)) {
 				/* Client connection disappeared before CGI exited; wait for exit to unlink files */
 				if (websCheckCgiProc(cgip->handle) != 0) {

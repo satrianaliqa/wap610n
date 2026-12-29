@@ -117,8 +117,14 @@ int websPageReadData(webs_t wp, char *buf, int nBytes)
 	a_assert(websValid(wp));
 	return websRomPageReadData(wp, buf, nBytes);
 #else
-	a_assert(websValid(wp));
-	return read(wp->docfd, buf, nBytes);
+	{
+		int rc;
+		a_assert(websValid(wp));
+		do {
+			rc = read(wp->docfd, buf, nBytes);
+		} while (rc < 0 && errno == EINTR);
+		return rc;
+	}
 #endif
 }
 

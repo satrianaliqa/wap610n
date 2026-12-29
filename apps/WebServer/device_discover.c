@@ -122,9 +122,13 @@ void dd_dump_data(unsigned char *data, int data_len)
 
 int dd_print_string(const char *format, ...)
 {
+	extern int openDebug;
 	va_list ap;
 	int retval = 0;
-	
+
+	if (!openDebug) {
+		return 0;
+	}
 	va_start(ap,format);
 	printf("Device Discovery: ");
 	retval = vprintf(format,ap);
@@ -534,10 +538,12 @@ static int dd_is_wireless_mgmt_blocked(const char *srcIp, const char *srcMac)
 	if (strcmp(wirelessMgmt, "0") != 0) {
 		return 0;
 	}
-	if (srcIp != NULL && srcIp[0] != '\0' && strcmp(srcIp, "0.0.0.0") != 0) {
-		if (isIPFromWLS(srcIp)) {
-			return 1;
-		}
+	if (srcIp == NULL || srcIp[0] == '\0' || strcmp(srcIp, "0.0.0.0") == 0) {
+		/* Fail closed on unattributable 0.0.0.0 discovery when wireless mgmt is disabled */
+		return 1;
+	}
+	if (isIPFromWLS(srcIp)) {
+		return 1;
 	}
 	if (srcMac != NULL && srcMac[0] != '\0') {
 		if (isMACFromWLS(srcMac)) {
@@ -714,10 +720,13 @@ int dd_verify_authorization(char *value)
 			return -1;
 		}
 		MT_Get_Param(MTSECURITY_USER_NAME_VAR_NAME, sysUserName,MT_MAX_PARAM_VALUE_LENGTH-1);
+		sysUserName[MT_MAX_PARAM_VALUE_LENGTH - 1] = '\0';
 		MT_Get_Param(MTSECURITY_USER_PASSWD_VAR_NAME, sysPassword,MT_MAX_PARAM_VALUE_LENGTH-1);
 		sysPassword[MT_MAX_PARAM_VALUE_LENGTH - 1] = '\0';
-		/* Fail closed if system password is empty or mismatched */
-		if(sysPassword[0] == '\0' || strcmp((char *)password, sysPassword) != 0){
+		/* Fail closed if system password is empty or username/password mismatched */
+		if (sysPassword[0] == '\0' ||
+		    (sysUserName[0] != '\0' && strcmp((char *)username, sysUserName) != 0) ||
+		    strcmp((char *)password, sysPassword) != 0) {
 			free(b64decode_authCert);
 			free(username);
 			free(password);

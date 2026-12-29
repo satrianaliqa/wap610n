@@ -268,8 +268,10 @@ int hnap_getIfNetmask(char *ifname, char *if_net)
 		error(E_L, E_LOG, T("getIfNetmask: open socket error"));
 		return -1;
 	}
+	fcntl(skfd, F_SETFD, FD_CLOEXEC);
 
-	strncpy(ifr.ifr_name, ifname, IF_NAMESIZE);
+	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+	ifr.ifr_name[IFNAMSIZ - 1] = '\0';
 	if (ioctl(skfd, SIOCGIFNETMASK, &ifr) < 0) {
 		//error(E_L, E_LOG, T("getIfNetmask: ioctl SIOCGIFNETMASK error for %s\n"), ifname);
 		close(skfd);
@@ -294,8 +296,10 @@ int hnap_getIfIp(char *ifname, char *if_addr)
 		error(E_L, E_LOG, T("getIfIp: open socket error"));
 		return -1;
 	}
+	fcntl(skfd, F_SETFD, FD_CLOEXEC);
 
-	strncpy(ifr.ifr_name, ifname, IF_NAMESIZE);
+	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+	ifr.ifr_name[IFNAMSIZ - 1] = '\0';
 	if (ioctl(skfd, SIOCGIFADDR, &ifr) < 0) {
 		//error(E_L, E_LOG, T("getIfIp: ioctl SIOCGIFADDR error for %s"), ifname);
 		close(skfd); 
@@ -322,8 +326,10 @@ int hnap_getIfMac(char *ifname, char *if_hw)
 		printf("ERROR: open socket fail when take %s MAC fail..\n", ifname);
 		return -1;
 	}
+	fcntl(skfd, F_SETFD, FD_CLOEXEC);
 
-	strncpy(ifr.ifr_name, ifname, IF_NAMESIZE);
+	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+	ifr.ifr_name[IFNAMSIZ - 1] = '\0';
 	if(ioctl(skfd, SIOCGIFHWADDR, &ifr) < 0) {
 		printf("ERROR: IOCTL fail when take %s MAC fail..\n", ifname);
 		close(skfd);
@@ -534,23 +540,28 @@ int hnap_get_station_link_status(void)
 
 int hnap_get_station_layer2_link_status(void)
 {
-	uint8_t tmpBuf[512] = {0};
-	uint8_t ifName[16] = {0};
-	int link_status=0, nwid, crypt, frag, retry, misc, missed_beacon;
-	uint8_t link[16]={0}, level[16]={0}, noise[16]={0};
+	char tmpBuf[512] = {0};
+	char ifName[16] = {0};
+	unsigned int link_status = 0;
+	int nwid, crypt, frag, retry, misc, missed_beacon;
+	char link[16]={0}, level[16]={0}, noise[16]={0};
 	int paramCount = 0;
 	FILE *fptr;
 	
-	fptr = popen("cat /proc/net/wireless", "r");
+	fptr = fopen("/proc/net/wireless", "r");
 	if (fptr != NULL) {
-		while(fgets(tmpBuf, 512, fptr) != NULL){
+		while(fgets(tmpBuf, sizeof(tmpBuf), fptr) != NULL){
+			unsigned int st = 0;
 			if(strstr(tmpBuf, "Inter-") || strstr(tmpBuf, "face")){
 				continue;
 			}
-			
-			paramCount = sscanf(tmpBuf, "%s %d %s %s %s %d %d %d %d %d %d", ifName, &link_status, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
+			paramCount = sscanf(tmpBuf, "%15s %x %15s %15s %15s %d %d %d %d %d %d", ifName, &st, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
+			if (paramCount >= 2 && strncmp(ifName, "wlan0", 5) == 0) {
+				link_status = st;
+				break;
+			}
 		}
-		pclose(fptr);
+		fclose(fptr);
 	}
 
 	return link_status==3?1:0;
@@ -1428,104 +1439,28 @@ int device_set_string_value(char *name, char* value)
 	return 1;
 }
 
-static int hnap_read_conf_val(const char *path, const char *key, char *out, size_t outSize)
-{
-	FILE *fp;
-	char line[256];
-	size_t keyLen;
-	int found = 0;
-
-	if (path == NULL || key == NULL || out == NULL || outSize == 0) {
-		return 0;
-	}
-	keyLen = strlen(key);
-	fp = fopen(path, "r");
-	if (fp == NULL) {
-		return 0;
-	}
-	while (fgets(line, sizeof(line), fp) != NULL) {
-		char *p = line;
-		while (*p == ' ' || *p == '\t') {
-			p++;
-		}
-		if (strncmp(p, key, keyLen) == 0) {
-			char *eq = p + keyLen;
-			while (*eq == ' ' || *eq == '\t') {
-				eq++;
-			}
-			if (*eq == '=') {
-				char *val = eq + 1;
-				size_t len;
-				while (*val == ' ' || *val == '\t') {
-					val++;
-				}
-				snprintf(out, outSize, "%s", val);
-				len = strlen(out);
-				while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r' ||
-				                   out[len - 1] == ' ' || out[len - 1] == '\t')) {
-					out[--len] = '\0';
-				}
-				found = 1;
-			}
-		}
-	}
-	fclose(fp);
-	return found;
-}
-
-static void hnap_preserve_custom_sys_conf(void)
-{
-	static const char * const keys[7] = {
-		"SSH_Enabled",
-		"Telnet_Enabled",
-		"WirelessMgmtEnabled",
-		"UPnP_Enabled",
-		"SSHJ_Enabled",
-		"SSHJ_User",
-		"SSHJ_Host"
-	};
-	static const char * const defaults[7] = {
-		"1",
-		"1",
-		"1",
-		"0",
-		"0",
-		"",
-		"wap610n"
-	};
-	char vals[7][64];
-	int i;
-	FILE *fp;
-
-	for (i = 0; i < 7; i++) {
-		if (!hnap_read_conf_val("/tmp/sys.conf", keys[i], vals[i], sizeof(vals[i]))) {
-			snprintf(vals[i], sizeof(vals[i]), "%s", defaults[i]);
-		}
-	}
-	fp = fopen("/mnt/jffs2/sys.conf", "a");
-	if (fp != NULL) {
-		for (i = 0; i < 7; i++) {
-			char existing[64];
-			if (!hnap_read_conf_val("/mnt/jffs2/sys.conf", keys[i], existing, sizeof(existing))) {
-				fprintf(fp, "%s = %s\n", keys[i], vals[i]);
-			}
-		}
-		fclose(fp);
-	}
-}
-
 int hnap_commit_changes(int argc, char **argv, char *confType)
 {
+	extern void websPreserveCustomSysConfKeys(void);
 	char network_type[4];
-	MT_Get_Param("network_type", network_type, sizeof(network_type));
+	int locked = 0;
 
+	memset(network_type, 0, sizeof(network_type));
+	MT_Get_Param("network_type", network_type, sizeof(network_type) - 1);
+
+	if (system("/bin/config_lock.sh $$ >/dev/null 2>&1") == 0) {
+		locked = 1;
+	}
 	MT_WriteConfFiles(argc, argv);
 
 	if(!strcmp(confType, COMMIT_SYS)){
-		hnap_preserve_custom_sys_conf();
-		system("/bin/cp /mnt/jffs2/sys.conf /tmp/sys.conf");
+		websPreserveCustomSysConfKeys();
+		system("/bin/cp -f /mnt/jffs2/sys.conf /tmp/sys.conf.tmp.$$ >/dev/null 2>&1 && chmod 600 /tmp/sys.conf.tmp.$$ >/dev/null 2>&1 && mv -f /tmp/sys.conf.tmp.$$ /tmp/sys.conf >/dev/null 2>&1 || rm -f /tmp/sys.conf.tmp.$$");
 	}else if(!strcmp(confType, COMMIT_WLAN0)){
-		system("/bin/cp /mnt/jffs2/wlan0.conf /tmp/wlan0.conf");
+		system("/bin/cp -f /mnt/jffs2/wlan0.conf /tmp/wlan0.conf.tmp.$$ >/dev/null 2>&1 && chmod 600 /tmp/wlan0.conf.tmp.$$ >/dev/null 2>&1 && mv -f /tmp/wlan0.conf.tmp.$$ /tmp/wlan0.conf >/dev/null 2>&1 || rm -f /tmp/wlan0.conf.tmp.$$");
+	}
+	if (locked) {
+		system("/bin/config_unlock.sh $$ >/dev/null 2>&1");
 	}
 
 	system("/bin/config_umount.sh");
@@ -1660,11 +1595,8 @@ int hnap_burn_and_verify_image(char_t *data, int dataSize)
 				fclose(fp);
 				fp = NULL;
 			}else{
-				printf("Error : Could not open flash image for CRC erase\n");
-				gMTBurnParams.burnState = error_e;
-				gMTBurnParams.precentComplete = -1;
-				unlink("/var/firmware_upgrading");
-				return -1;
+				/* Allow recovery burn even if existing flash header is stale/corrupt */
+				printf("Warning : existing flash header invalid; proceeding with burn\n");
 			}
 			
 		}else{
@@ -1698,6 +1630,7 @@ int hnap_burn_and_verify_image(char_t *data, int dataSize)
 		}
 		
 		if ((fp = fopen(DEFAULT_FLASH_FILE, "w+b")) != NULL){
+			int sinceFlush = 0;
 			gMTBurnParams.burnState = burning_e;
 			while (numLeft > 0) {
 				size = numLeft > HNAP_FILE_SINGLE_WRITE ? HNAP_FILE_SINGLE_WRITE : numLeft;
@@ -1710,7 +1643,18 @@ int hnap_burn_and_verify_image(char_t *data, int dataSize)
         
 				locWrite += numWrite;
 				numLeft -= numWrite;
-				precentComplete = locWrite*100/dataSize;
+				sinceFlush += numWrite;
+				if (sinceFlush >= (256 * 1024)) {
+					if (fflush(fp) != 0 || fsync(fileno(fp)) != 0) {
+						precentComplete = -1;
+						break;
+					}
+					ioctl(fileno(fp), BLKFLSBUF, 0);
+					sinceFlush = 0;
+				}
+				if (dataSize > 0) {
+					precentComplete = (int)(((unsigned long)locWrite * 100UL) / (unsigned long)dataSize);
+				}
 				gMTBurnParams.precentComplete = precentComplete;
 				printf("%d %% completed ..\n", precentComplete);
 				//////////////////////////////////////////////////////////////////////////
@@ -1965,8 +1909,8 @@ int hnap_ap_wbridge_upgrade( webs_t wp, int len, char *msg )
 			fputs("2\n", flagFp);
 			fclose(flagFp);
 		}
-		system("killall upnpd udhcpc wpa_supplicant >/dev/null 2>&1; "
-			"pkill -f '[m]tlk_upnpd_monitor\\.sh|[m]tlk_pbc_reboot\\.sh|[W]PS_PBC\\.sh' >/dev/null 2>&1; "
+		system("killall upnpd udhcpc wpa_supplicant wsccmd >/dev/null 2>&1; "
+			"pkill -f '[m]tlk_upnpd_monitor\\.sh|[W]PS_PBC\\.sh' >/dev/null 2>&1; "
 			"cd /root/mtlk/etc && ./mtlk_wps_cmd.tcl stop >/dev/null 2>&1");
 
 		if(hnap_burn_and_verify_image(wp->postData, imageLen_after_b64decode)!=-1){
@@ -2153,6 +2097,8 @@ int hnap_configure_dhcp(char *lanIp, char *lanNetMask)
 		if(ip==dhcpEndN){
 			dhcpEndN-=1;
 		}
+	}else{
+		return -1;
 	}
 	
 	first_addr.s_addr=ntohl(dhcpStartN);

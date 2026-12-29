@@ -847,7 +847,7 @@ function page_load() {
 					</tr>
 					</form>
 					<!-- WPS -->
-					<form method="get" name="startWPS" action="/goform/startWPS">
+					<form method="post" name="startWPS" action="/goform/startWPS">
 					<tr id="WPSTitleField" style="display:none;">
 						<td class="subMenuSubContent"></td>
 						<td class="subMenuLeftSide"></td>

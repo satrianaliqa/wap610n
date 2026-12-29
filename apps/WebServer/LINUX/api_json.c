@@ -27,9 +27,29 @@
 
 /**************************** JSON & Buffer Helpers ***************************/
 
+static size_t validUtf8Len(const unsigned char *s)
+{
+	unsigned char c0 = s[0];
+	if (c0 < 0x80) {
+		return 1;
+	}
+	if ((c0 & 0xE0) == 0xC0 && c0 >= 0xC2 && (s[1] & 0xC0) == 0x80) {
+		return 2;
+	}
+	if ((c0 & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
+		return 3;
+	}
+	if ((c0 & 0xF8) == 0xF0 && c0 <= 0xF4 &&
+	    (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
+		return 4;
+	}
+	return 0;
+}
+
 static void jsonEscapeCopy(char *dst, size_t dstSize, const char *src)
 {
 	size_t i = 0;
+	const unsigned char *p;
 
 	if (dstSize == 0) {
 		return;
@@ -38,22 +58,50 @@ static void jsonEscapeCopy(char *dst, size_t dstSize, const char *src)
 		dst[0] = '\0';
 		return;
 	}
-	while (*src != '\0' && i + 2 < dstSize) {
-		unsigned char c = (unsigned char)*src++;
+	p = (const unsigned char *)src;
+	while (*p != '\0' && i + 2 < dstSize) {
+		unsigned char c = *p;
 		if (c == '\"' || c == '\\') {
 			dst[i++] = '\\';
 			dst[i++] = (char)c;
+			p++;
+		} else if (c == '\b') {
+			dst[i++] = '\\';
+			dst[i++] = 'b';
+			p++;
+		} else if (c == '\f') {
+			dst[i++] = '\\';
+			dst[i++] = 'f';
+			p++;
 		} else if (c == '\t') {
 			dst[i++] = '\\';
 			dst[i++] = 't';
+			p++;
 		} else if (c == '\r') {
 			dst[i++] = '\\';
 			dst[i++] = 'r';
+			p++;
 		} else if (c == '\n') {
 			dst[i++] = '\\';
 			dst[i++] = 'n';
-		} else if (c >= 0x20 && c != 0x7f) {
+			p++;
+		} else if (c >= 0x20 && c < 0x7f) {
 			dst[i++] = (char)c;
+			p++;
+		} else if (c >= 0x80) {
+			size_t ul = validUtf8Len(p);
+			if (ul > 0 && i + ul < dstSize) {
+				memcpy(dst + i, p, ul);
+				i += ul;
+				p += ul;
+			} else if (ul == 0) {
+				dst[i++] = '?';
+				p++;
+			} else {
+				break;
+			}
+		} else {
+			p++;
 		}
 	}
 	dst[i] = '\0';
@@ -218,26 +266,58 @@ static void dynAppendFmt(api_dynbuf_t *db, const char *fmt, ...)
 static void dynAppendJsonStr(api_dynbuf_t *db, const char *s)
 {
 	const unsigned char *p;
+	const unsigned char *runStart;
 
 	dynAppendRaw(db, "\"", 1);
 	if (s != NULL) {
 		p = (const unsigned char *)s;
+		runStart = p;
 		while (*p != '\0' && !db->oom) {
-			unsigned char c = *p++;
+			unsigned char c = *p;
+			if (c >= 0x20 && c < 0x7f && c != '\"' && c != '\\') {
+				p++;
+				continue;
+			}
+			if (p > runStart) {
+				dynAppendRaw(db, (const char *)runStart, (size_t)(p - runStart));
+			}
 			if (c == '\"') {
 				dynAppendRaw(db, "\\\"", 2);
+				p++;
 			} else if (c == '\\') {
 				dynAppendRaw(db, "\\\\", 2);
+				p++;
+			} else if (c == '\b') {
+				dynAppendRaw(db, "\\b", 2);
+				p++;
+			} else if (c == '\f') {
+				dynAppendRaw(db, "\\f", 2);
+				p++;
 			} else if (c == '\t') {
 				dynAppendRaw(db, "\\t", 2);
+				p++;
 			} else if (c == '\r') {
-				/* skip CR */
+				dynAppendRaw(db, "\\r", 2);
+				p++;
 			} else if (c == '\n') {
 				dynAppendRaw(db, "\\n", 2);
-			} else if (c >= 0x20 && c != 0x7f) {
-				char ch = (char)c;
-				dynAppendRaw(db, &ch, 1);
+				p++;
+			} else if (c >= 0x80) {
+				size_t ul = validUtf8Len(p);
+				if (ul > 0) {
+					dynAppendRaw(db, (const char *)p, ul);
+					p += ul;
+				} else {
+					dynAppendRaw(db, "?", 1);
+					p++;
+				}
+			} else {
+				p++;
 			}
+			runStart = p;
+		}
+		if (p > runStart && !db->oom) {
+			dynAppendRaw(db, (const char *)runStart, (size_t)(p - runStart));
 		}
 	}
 	dynAppendRaw(db, "\"", 1);
@@ -749,9 +829,11 @@ static void readFwDate(char *out, size_t outSize)
 
 /************************** Per-Endpoint API Handlers *************************/
 
+static char gApiBody[8192];
+
 static void handleApiStatus(webs_t wp)
 {
-	char body[8192];
+	char *body = gApiBody;
 	FILE *fp;
 	char line[256];
 	unsigned long uptimeSec = 0;
@@ -882,7 +964,7 @@ static void handleApiStatus(webs_t wp)
 	}
 	jsonEscapeCopy(verEsc, sizeof(verEsc), verRaw);
 
-	snprintf(body, sizeof(body),
+	snprintf(body, sizeof(gApiBody),
 		"{\"model\":\"WAP610N\",\"hostname\":\"%s\",\"network_type\":\"%s\","
 		"\"version\":\"%s\",\"uptime_sec\":%lu,\"busy\":%d,\"load\":\"%s\","
 		"\"ip\":\"%s\",\"mask\":\"%s\",\"mac\":\"%s\",\"gateway\":\"%s\","
@@ -894,7 +976,7 @@ static void handleApiStatus(webs_t wp)
 		ipEsc, maskEsc, macEsc, gwEsc, d1Esc, d2Esc,
 		memTotal, memFree, buffers, cached, commitLimit, committedAs,
 		tcpEstab, tcpListen, tcpCloseWait);
-	body[sizeof(body) - 1] = '\0';
+	body[sizeof(gApiBody) - 1] = '\0';
 	sendJsonResponse(wp, 200, body);
 }
 
@@ -950,7 +1032,7 @@ static void handleApiConfig(webs_t wp)
 		{"auth_timeout", "AuthenticationTimeout"},
 		{"wireless_mgmt", "WirelessMgmtEnabled"}
 	};
-	char body[8192];
+	char *body = gApiBody;
 	size_t pos = 0;
 	size_t idx;
 	size_t total = sizeof(paramMap) / sizeof(paramMap[0]);
@@ -985,7 +1067,7 @@ static void handleApiConfig(webs_t wp)
 	readLiveDefaultGw(liveGw, sizeof(liveGw));
 	readLiveResolvDns(liveD1, sizeof(liveD1), liveD2, sizeof(liveD2));
 
-	pos = jsonAppend(body, sizeof(body), pos, "{");
+	pos = jsonAppend(body, sizeof(gApiBody), pos, "{");
 	for (idx = 0; idx < total; idx++) {
 		char procBuf[128];
 		char procPath[128];
@@ -1021,7 +1103,7 @@ static void handleApiConfig(webs_t wp)
 				jsonEscapeCopy(esc, sizeof(esc), procBuf);
 			}
 		}
-		pos = jsonAppend(body, sizeof(body), pos, "%s\"%s\":\"%s\"",
+		pos = jsonAppend(body, sizeof(gApiBody), pos, "%s\"%s\":\"%s\"",
 			(idx == 0) ? "" : ",", k, esc);
 	}
 	MT_Get_Param("Channel", cfgChRaw, sizeof(cfgChRaw) - 1);
@@ -1047,11 +1129,11 @@ static void handleApiConfig(webs_t wp)
 	jsonEscapeCopy(liveCountryEsc, sizeof(liveCountryEsc), liveCountry);
 	readFwDate(fwDateRaw, sizeof(fwDateRaw));
 	jsonEscapeCopy(fwDateEsc, sizeof(fwDateEsc), fwDateRaw);
-	pos = jsonAppend(body, sizeof(body), pos,
+	pos = jsonAppend(body, sizeof(gApiBody), pos,
 		",\"channel\":\"%s\",\"live_channel\":\"%s\",\"live_country\":\"%s\",\"bssid\":\"%s\",\"fw_date\":\"%s\"}\n",
 		cfgChEsc, chEsc, liveCountryEsc, bssidEsc, fwDateEsc);
-	body[sizeof(body) - 1] = '\0';
-	if (pos >= sizeof(body) - 1) {
+	body[sizeof(gApiBody) - 1] = '\0';
+	if (pos >= sizeof(gApiBody) - 1) {
 		sendJsonResponse(wp, 500, "{\"error\":\"config_json_truncated\"}\n");
 		return;
 	}
@@ -1067,27 +1149,27 @@ static void handleApiWmm(webs_t wp)
 		"CWmin", "CWmax", "AIFSN", "TXOP",
 		"CWmin_AP", "CWmax_AP", "AIFSN_AP", "TXOP_AP"
 	};
-	char body[8192];
+	char *body = gApiBody;
 	char curWmmEsc[32], esc[64], pname[64];
 	size_t pos = 0;
 	size_t i, j;
 
 	getParamEsc("CurrentWMM", curWmmEsc, sizeof(curWmmEsc));
-	pos = jsonAppend(body, sizeof(body), pos, "{\"current_wmm\":\"%s\",\"ac\":{", curWmmEsc);
+	pos = jsonAppend(body, sizeof(gApiBody), pos, "{\"current_wmm\":\"%s\",\"ac\":{", curWmmEsc);
 	for (i = 0; i < 4; i++) {
-		pos = jsonAppend(body, sizeof(body), pos, "%s\"%s\":{",
+		pos = jsonAppend(body, sizeof(gApiBody), pos, "%s\"%s\":{",
 			(i == 0) ? "" : ",", acNames[i]);
 		for (j = 0; j < 16; j++) {
 			snprintf(pname, sizeof(pname), "%s_%s", acNames[i], acFields[j]);
 			getParamEsc(pname, esc, sizeof(esc));
-			pos = jsonAppend(body, sizeof(body), pos, "%s\"%s\":\"%s\"",
+			pos = jsonAppend(body, sizeof(gApiBody), pos, "%s\"%s\":\"%s\"",
 				(j == 0) ? "" : ",", acFields[j], esc);
 		}
-		pos = jsonAppend(body, sizeof(body), pos, "}");
+		pos = jsonAppend(body, sizeof(gApiBody), pos, "}");
 	}
-	pos = jsonAppend(body, sizeof(body), pos, "}}\n");
-	body[sizeof(body) - 1] = '\0';
-	if (pos >= sizeof(body) - 1) {
+	pos = jsonAppend(body, sizeof(gApiBody), pos, "}}\n");
+	body[sizeof(gApiBody) - 1] = '\0';
+	if (pos >= sizeof(gApiBody) - 1) {
 		sendJsonResponse(wp, 500, "{\"error\":\"wmm_json_truncated\"}\n");
 		return;
 	}
@@ -1096,7 +1178,7 @@ static void handleApiWmm(webs_t wp)
 
 static void handleApiClients(webs_t wp)
 {
-	char body[8192];
+	char *body = gApiBody;
 	FILE *fp;
 	char line[256];
 	api_arp_entry_t arpList[64];
@@ -1186,7 +1268,7 @@ static void handleApiClients(webs_t wp)
 		fclose(fp);
 	}
 
-	pos = jsonAppend(body, sizeof(body), pos, "{\"clients\":[");
+	pos = jsonAppend(body, sizeof(gApiBody), pos, "{\"clients\":[");
 	fp = fopen("/sys/class/net/br0/brforward", "rb");
 	if (fp != NULL) {
 		wlsPort = getWLSBridgePort();
@@ -1200,7 +1282,7 @@ static void handleApiClients(webs_t wp)
 				if (recs[i].is_local) {
 					continue;
 				}
-				if (pos + 256 >= sizeof(body)) {
+				if (pos + 256 >= sizeof(gApiBody)) {
 					break;
 				}
 				snprintf(macStr, sizeof(macStr), "%02x:%02x:%02x:%02x:%02x:%02x",
@@ -1222,25 +1304,25 @@ static void handleApiClients(webs_t wp)
 				jsonEscapeCopy(ipEsc, sizeof(ipEsc), ipStr);
 				jsonEscapeCopy(nameEsc, sizeof(nameEsc), nameRaw);
 				ifaceStr = (wlsPort > 0 && (int)recs[i].port_no == wlsPort) ? "Wi-Fi" : "LAN";
-				pos = jsonAppend(body, sizeof(body), pos,
+				pos = jsonAppend(body, sizeof(gApiBody), pos,
 					"%s{\"mac\":\"%s\",\"ip\":\"%s\",\"name\":\"%s\",\"iface\":\"%s\"}",
 					(count == 0) ? "" : ",", macStr, ipEsc, nameEsc, ifaceStr);
 				count++;
 			}
-			if (pos + 256 >= sizeof(body)) {
+			if (pos + 256 >= sizeof(gApiBody)) {
 				break;
 			}
 		}
 		fclose(fp);
 	}
-	pos = jsonAppend(body, sizeof(body), pos, "]}\n");
-	body[sizeof(body) - 1] = '\0';
+	pos = jsonAppend(body, sizeof(gApiBody), pos, "]}\n");
+	body[sizeof(gApiBody) - 1] = '\0';
 	sendJsonResponse(wp, 200, body);
 }
 
 static void handleApiWifi(webs_t wp)
 {
-	char body[8192];
+	char *body = gApiBody;
 	FILE *fp;
 	char line[256];
 	char essidRaw[64], essidEsc[128];
@@ -1330,7 +1412,7 @@ static void handleApiWifi(webs_t wp)
 		fclose(fp);
 	}
 
-	snprintf(body, sizeof(body),
+	snprintf(body, sizeof(gApiBody),
 		"{\"essid\":\"%s\",\"channel\":\"%s\",\"network_mode\":\"%s\","
 		"\"channel_bonding\":\"%s\",\"authentication\":\"%s\",\"security_mode\":\"%s\","
 		"\"rf_band\":\"%s\",\"wps_mode\":\"%s\","
@@ -1339,7 +1421,7 @@ static void handleApiWifi(webs_t wp)
 		essidEsc, channelEsc, netModeEsc, bondingEsc, authEsc, secModeEsc, rfBandEsc, wpsModeEsc,
 		wlanRxB, wlanRxP, wlanTxB, wlanTxP,
 		ethRxB, ethRxP, ethTxB, ethTxP);
-	body[sizeof(body) - 1] = '\0';
+	body[sizeof(gApiBody) - 1] = '\0';
 	sendJsonResponse(wp, 200, body);
 }
 
@@ -1449,7 +1531,7 @@ static void handleApiState(webs_t wp)
 	websReadKvFromFile("/mnt/jffs2/qos.conf", "UP_KBPS", "0", qosUp, sizeof(qosUp));
 
 	websReadKvFromFile("/mnt/jffs2/ddns.conf", "ENABLED", "0", ddEn, sizeof(ddEn));
-	websReadKvFromFile("/mnt/jffs2/ddns.conf", "PROVIDER", "duckdns", ddPv, sizeof(ddPv));
+	websReadKvFromFile("/mnt/jffs2/ddns.conf", "PROVIDER", "noip", ddPv, sizeof(ddPv));
 	websReadKvFromFile("/mnt/jffs2/ddns.conf", "HOSTNAME", "", ddHn, sizeof(ddHn));
 	websReadKvFromFile("/mnt/jffs2/ddns.conf", "USERNAME", "", ddUn, sizeof(ddUn));
 	websReadKvFromFile("/mnt/jffs2/ddns.conf", "PASSWORD", "", ddPw, sizeof(ddPw));

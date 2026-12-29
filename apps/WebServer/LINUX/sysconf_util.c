@@ -13,6 +13,7 @@
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <errno.h>
 #include "../mt_validation.h"
 #include "../management.h"
 #include "../utils.h"
@@ -21,7 +22,7 @@
 int waitOtherProcess = 0;
 time_t waitOtherProcessSince = 0;
 
-static long readMonotonicSec(void)
+long websReadMonotonicSec(void)
 {
 	FILE *fp;
 	long up = 0;
@@ -34,6 +35,29 @@ static long readMonotonicSec(void)
 		fclose(fp);
 	}
 	return (up > 0) ? up : (long)time(NULL);
+}
+
+void websCloseInheritedFds(void)
+{
+	long maxFd;
+	int fd;
+
+	signal(SIGCHLD, SIG_DFL);
+	signal(SIGPIPE, SIG_DFL);
+	maxFd = sysconf(_SC_OPEN_MAX);
+	if (maxFd < 256L) {
+		maxFd = 256L;
+	} else if (maxFd > 1024L) {
+		maxFd = 1024L;
+	}
+	for (fd = 3; fd < (int)maxFd; fd++) {
+		close(fd);
+	}
+}
+
+static long readMonotonicSec(void)
+{
+	return websReadMonotonicSec();
 }
 
 int isWaitOtherProcessBusy(void)
@@ -154,36 +178,38 @@ int websReadConfValueExact(const char *path, const char *key,
 
 void websPreserveCustomSysConfKeys(void)
 {
-	static const char * const keys[7] = {
+	static const char * const keys[8] = {
 		"SSH_Enabled",
 		"Telnet_Enabled",
 		"WirelessMgmtEnabled",
 		"UPnP_Enabled",
 		"SSHJ_Enabled",
 		"SSHJ_User",
-		"SSHJ_Host"
+		"SSHJ_Host",
+		"BCL_Enabled"
 	};
-	static const char * const defaults[7] = {
+	static const char * const defaults[8] = {
 		"1",
 		"0",
 		"1",
 		"0",
 		"0",
 		"",
-		"wap610n"
+		"wap610n",
+		"0"
 	};
-	char vals[7][64];
+	char vals[8][64];
 	int i;
 	FILE *fp;
 
-	for (i = 0; i < 7; i++) {
+	for (i = 0; i < 8; i++) {
 		if (!websReadConfValueExact("/tmp/sys.conf", keys[i], vals[i], sizeof(vals[i]))) {
 			snprintf(vals[i], sizeof(vals[i]), "%s", defaults[i]);
 		}
 	}
 	fp = fopen("/mnt/jffs2/sys.conf", "a");
 	if (fp != NULL) {
-		for (i = 0; i < 7; i++) {
+		for (i = 0; i < 8; i++) {
 			char existing[64];
 			if (!websReadConfValueExact("/mnt/jffs2/sys.conf", keys[i], existing, sizeof(existing))) {
 				fprintf(fp, "%s = %s\n", keys[i], vals[i]);
@@ -301,6 +327,7 @@ int websIsValidIpv4(const char *s)
 int websIsValidDigitsRange(const char *s, long minVal, long maxVal)
 {
 	size_t len = 0;
+	char *endp = NULL;
 	long val;
 
 	if (s == NULL || *s == '\0') {
@@ -315,7 +342,11 @@ int websIsValidDigitsRange(const char *s, long minVal, long maxVal)
 			return 0;
 		}
 	}
-	val = atol(s);
+	errno = 0;
+	val = strtol(s, &endp, 10);
+	if (errno != 0 || endp == s || *endp != '\0') {
+		return 0;
+	}
 	return (val >= minVal && val <= maxVal);
 }
 
@@ -630,6 +661,10 @@ int websIsPidFileAlive(const char *path)
 	if (fgets(buf, sizeof(buf) - 1, fp) != NULL) {
 		char *p = buf;
 		while (*p >= '0' && *p <= '9') {
+			if (pid > 100000L) {
+				pid = 0;
+				break;
+			}
 			pid = pid * 10L + (*p - '0');
 			p++;
 		}
@@ -638,7 +673,7 @@ int websIsPidFileAlive(const char *path)
 		}
 	}
 	fclose(fp);
-	if (pid <= 1L) {
+	if (pid <= 1L || pid > 1000000L) {
 		return 0;
 	}
 	return (kill((pid_t)pid, 0) == 0) ? 1 : 0;

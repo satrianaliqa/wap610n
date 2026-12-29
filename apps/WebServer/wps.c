@@ -244,6 +244,13 @@ static void formStartWPS(webs_t wp, char_t *path, char_t *query)
 		isApMode = 0;
 	}
 
+	if (nowMode != NULL && strcmp(nowMode, "getPin") == 0 && isApMode) {
+		if (clientPin == NULL || strlen(clientPin) != 8 || strspn(clientPin, "0123456789") != 8) {
+			websError(wp, 400, T("Invalid 8-digit WPS PIN"));
+			return;
+		}
+	}
+
 	wpsArrayIndex = 0;
 	wpsErrorCount = 0;
 	memset(wpsStatusArray, 0, sizeof(wpsStatusArray));
@@ -278,12 +285,17 @@ static void formStartWPS(webs_t wp, char_t *path, char_t *query)
 
 void wpsPage(webs_t wp, char_t *path, char_t *query)
 {
+	extern int isWaitOtherProcessBusy(void);
 	char_t *bssidUsage;
 	char_t *argv[1];
 
 	(void)path;
 	(void)query;
 
+	if (isWaitOtherProcessBusy() != 0) {
+		websError(wp, 503, T("Device busy applying configuration"));
+		return;
+	}
 	bssidUsage = websGetVar(wp, T("WPS_BSSID_USAGE"), T(""));
 	if (bssidUsage == NULL || (strcmp(bssidUsage, "0") != 0 && strcmp(bssidUsage, "1") != 0)) {
 		websError(wp, 400, T("Invalid WPS_BSSID_USAGE value"));

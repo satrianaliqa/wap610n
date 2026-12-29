@@ -599,7 +599,8 @@ int socketAlloc(char *host, int port, socketAccept_t accept, int flags)
 	sp->saveMask = -1;
 
 	if (host) {
-		strncpy(sp->host, host, sizeof(sp->host));
+		strncpy(sp->host, host, sizeof(sp->host) - 1);
+		sp->host[sizeof(sp->host) - 1] = '\0';
 	}
 
 /*
@@ -613,9 +614,16 @@ int socketAlloc(char *host, int port, socketAccept_t accept, int flags)
 /*
  *	Add one to allow the user to write exactly SOCKET_BUFSIZ
  */
-	ringqOpen(&sp->inBuf, SOCKET_BUFSIZ, SOCKET_BUFSIZ);
-	ringqOpen(&sp->outBuf, SOCKET_BUFSIZ + 1, SOCKET_BUFSIZ + 1);
-	ringqOpen(&sp->lineBuf, SOCKET_BUFSIZ, SOCKET_BUFSIZ * 8);
+	if (ringqOpen(&sp->inBuf, SOCKET_BUFSIZ, SOCKET_BUFSIZ) < 0 ||
+	    ringqOpen(&sp->outBuf, SOCKET_BUFSIZ + 1, SOCKET_BUFSIZ + 1) < 0 ||
+	    ringqOpen(&sp->lineBuf, SOCKET_BUFSIZ, SOCKET_BUFSIZ * 8) < 0) {
+		ringqClose(&sp->inBuf);
+		ringqClose(&sp->outBuf);
+		ringqClose(&sp->lineBuf);
+		hFree((void***) &socketList, sid);
+		bfree(B_L, sp);
+		return -1;
+	}
 
 	return sid;
 }

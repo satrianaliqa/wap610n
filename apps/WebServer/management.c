@@ -110,16 +110,22 @@ void syncRootShadowPassword(const char *plainPass)
 		return;
 	}
 
-	outFd = open("/etc/shadow.tmp", O_WRONLY | O_CREAT | O_TRUNC, 0600);
-	if (outFd < 0) {
-		return;
-	}
-	outFp = fdopen(outFd, "w");
-	if (outFp == NULL) {
-		close(outFd);
-		unlink("/etc/shadow.tmp");
-		return;
-	}
+	{
+		char tmpShadow[64];
+		snprintf(tmpShadow, sizeof(tmpShadow), "/etc/shadow.tmp.%d", (int)getpid());
+		tmpShadow[sizeof(tmpShadow) - 1] = '\0';
+		unlink(tmpShadow);
+		outFd = open(tmpShadow, O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (outFd < 0) {
+			return;
+		}
+		fcntl(outFd, F_SETFD, FD_CLOEXEC);
+		outFp = fdopen(outFd, "w");
+		if (outFp == NULL) {
+			close(outFd);
+			unlink(tmpShadow);
+			return;
+		}
 
 	replaced = 0;
 	inFp = fopen("/etc/shadow", "r");
@@ -151,11 +157,12 @@ void syncRootShadowPassword(const char *plainPass)
 	fflush(outFp);
 	fsync(fileno(outFp));
 	fclose(outFp);
-	chmod("/etc/shadow.tmp", 0600);
-	if (rename("/etc/shadow.tmp", "/etc/shadow") != 0) {
-		unlink("/etc/shadow.tmp");
+	chmod(tmpShadow, 0600);
+	if (rename(tmpShadow, "/etc/shadow") != 0) {
+		unlink(tmpShadow);
 	} else {
 		chmod("/etc/shadow", 0600);
+	}
 	}
 }
 

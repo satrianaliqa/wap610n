@@ -277,7 +277,7 @@ int startMultiLangParser(webs_t wp, char_t **nextp, char_t **last, int *rc, char
 	{
 		//printf("startMultiLangParser2: Orig String=%s\n", *nextp);
 
-		if (lang_get(tagBuf, &transString) == 1)
+		if (lang_get(tagBuf, &transString) == 1 && transString != NULL)
 		{
 			//printf("startMultiLangParser: trans String=%s\n", transString);
 			/*if (!strcmp(ruleFlag, "GUIRequest"))

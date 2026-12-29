@@ -55,9 +55,9 @@ DEPEND_FILES	= ../asp.o ../balloc.o ../base64.o ../cgi.o ../default.o  \
 				  ../ringq.o ../rom.o \
 				  ../sock.o ../sockGen.o $(SSLPATCHFILE) \
 				  ../security.o ../sym.o ../uemf.o ../url.o ../value.o \
-				  ../md5c.o ../um.o ../umui.o ../websda.o ../emfdb.o \
+				  ../md5c.o ../websda.o ../emfdb.o \
 				  ../wireless.o ../wps.o ../utils.o ../management.o \
-				  ../webrom.o ../webs.o ../websuemf.o ../mt_task.o \
+				  ../webrom.o ../webs.o ../websuemf.o \
 				  ../device_discover.o \
 				  ../xml_tree.o ../stack.o ../linked_list.o ../hnap_config_metalink.o ../hnap_implementation.o
 # CFLAGS	= -DWEBS -DUEMF -DOS="LINUX" -DLINUX $(UMSW) $(DASW) $(SSLSW) $(IFMODSW)

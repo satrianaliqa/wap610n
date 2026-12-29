@@ -208,46 +208,35 @@ static void websDropKernelCaches(void)
 
 static int websVerifyUploadAuth(webs_t wp)
 {
+	extern int isIPFromWLS(const char *ip);
+	char_t adminUser[MT_MAX_PARAM_VALUE_LENGTH];
 	char_t adminPass[MT_MAX_PARAM_VALUE_LENGTH];
-#ifdef DIGEST_ACCESS_SUPPORT
-	char_t *savedPass = NULL;
-	char_t *digestCalc = NULL;
-	int ok = 0;
-#endif
+	char wirelessMgmt[16];
 
 	if (wp == NULL) {
+		return 0;
+	}
+	memset(wirelessMgmt, 0, sizeof(wirelessMgmt));
+	MT_Get_Param("WirelessMgmtEnabled", wirelessMgmt, sizeof(wirelessMgmt) - 1);
+	wirelessMgmt[sizeof(wirelessMgmt) - 1] = '\0';
+	if (strcmp(wirelessMgmt, "0") == 0 && isIPFromWLS(wp->ipaddr)) {
 		return 0;
 	}
 	if (!websLoadAdminPass(adminPass, sizeof(adminPass))) {
 		return 0;
 	}
+	memset(adminUser, 0, sizeof(adminUser));
+	MT_Get_Param(MTSECURITY_USER_NAME_VAR_NAME, adminUser, sizeof(adminUser) - 1);
+	adminUser[sizeof(adminUser) - 1] = '\0';
 	if (wp->flags & WEBS_AUTH_BASIC) {
 		if (wp->password == NULL || wp->password[0] == '\0') {
 			return 0;
 		}
-		return (strcmp(wp->password, adminPass) == 0) ? 1 : 0;
-	}
-#ifdef DIGEST_ACCESS_SUPPORT
-	if (wp->flags & WEBS_AUTH_DIGEST) {
-		if (wp->digest == NULL || wp->nonce == NULL || wp->uri == NULL ||
-			wp->realm == NULL || wp->userName == NULL ||
-			gstrcmp(wp->uri, wp->path) != 0) {
+		if (adminUser[0] != '\0' && (wp->userName == NULL || strcmp(wp->userName, adminUser) != 0)) {
 			return 0;
 		}
-		savedPass = wp->password;
-		wp->password = bstrdup(B_L, adminPass);
-		if (wp->password != NULL) {
-			digestCalc = websCalcDigest(wp);
-			if (digestCalc != NULL && gstrcmp(wp->digest, digestCalc) == 0) {
-				ok = 1;
-			}
-			bfreeSafe(B_L, digestCalc);
-			bfree(B_L, wp->password);
-		}
-		wp->password = savedPass;
-		return ok;
+		return (strcmp(wp->password, adminPass) == 0) ? 1 : 0;
 	}
-#endif
 	return 0;
 }
 
@@ -645,7 +634,8 @@ void websReadEvent(webs_t wp)
 					int flashSize = getFlashSize();
 					int maxUpload = (flashSize > 0) ? (flashSize + 0x10000) : (KERNEL_MTD_PARTITION_SIZE + 0x10000);
 					char *buffer = NULL;
-					time_t uploadStart = time(0);
+					extern long websReadMonotonicSec(void);
+					long uploadStart = websReadMonotonicSec();
 
 					printf("getFlashSize: %d\n", flashSize);
 					printf("wp->clen: %d\n", wp->clen);
@@ -718,7 +708,7 @@ void websReadEvent(webs_t wp)
 						wp->clen -= nbytes;
 						while (wp->clen > 0)
 						{
-							if ((time(0) - uploadStart) > 120) {
+							if ((websReadMonotonicSec() - uploadStart) > 120L) {
 								break;
 							}
 							nbytes = socketRead(wp->sid, wp->postData + wp->lenPostData, wp->clen);
@@ -818,6 +808,11 @@ void websReadEvent(webs_t wp)
 
 #ifndef __NO_CGI_BIN
 			if (wp->flags & WEBS_CGI_REQUEST) {
+				if (wp->lenPostData + (int)gstrlen(text) > WEBS_MAX_SMALL_POST) {
+					websError(wp, 413, T("Request Entity Too Large"));
+					done++;
+					break;
+				}
 				if (fd == -1 && wp->cgiStdin != NULL) {
 					fd = gopen(wp->cgiStdin, O_CREAT | O_WRONLY | O_APPEND | O_BINARY,
 						0600);
@@ -828,12 +823,18 @@ void websReadEvent(webs_t wp)
 #endif
 				}
 				if (fd >= 0) {
-					gwrite(fd, text, gstrlen(text));
+					int tlen = gstrlen(text);
+					gwrite(fd, text, tlen);
 					gwrite(fd, T("\n"), sizeof(char_t));
+					wp->lenPostData += tlen + 1;
 				}
 			} else
 #endif
-			if (wp->query && *wp->query && !(wp->flags & WEBS_POST_DATA)) {
+			if (wp->lenPostData + (int)gstrlen(text) > WEBS_MAX_SMALL_POST) {
+				websError(wp, 413, T("Request Entity Too Large"));
+				done++;
+				break;
+			} else if (wp->query && *wp->query && !(wp->flags & WEBS_POST_DATA)) {
 				len = gstrlen(wp->query);
 				newPost = brealloc(B_L, wp->query, (len + gstrlen(text) + 2) * sizeof(char_t));
 				if (newPost != NULL) {
@@ -1230,13 +1231,15 @@ static void websParseRequest(webs_t wp)
  *		Create a variable (CGI) for each line in the header
  */
 		fmtAlloc(&upperKey, (gstrlen(key) + 6), T("HTTP_%s"), key);
-		for (cp = upperKey; *cp; cp++) {
-			if (*cp == '-')
-				*cp = '_';
+		if (upperKey != NULL) {
+			for (cp = upperKey; *cp; cp++) {
+				if (*cp == '-')
+					*cp = '_';
+			}
+			strupper(upperKey);
+			websSetVar(wp, upperKey, value);
+			bfree(B_L, upperKey);
 		}
-		strupper(upperKey);
-		websSetVar(wp, upperKey, value);
-		bfree(B_L, upperKey);
 
 /*
  *		Track the requesting agent (browser) type
@@ -1274,7 +1277,10 @@ static void websParseRequest(webs_t wp)
 				wp->flags |= WEBS_AUTH_BASIC;
 			}else{
 			authType = bstrdup (B_L, value);
-			a_assert (authType);
+			if (authType == NULL) {
+				websError(wp, 503, T("Insufficient memory"));
+				return;
+			}
 			cp = authType;
 			while (*cp && gisalpha(*cp)) {
 				cp++;
@@ -1440,6 +1446,13 @@ static void websParseRequest(webs_t wp)
 						if ((endq = gstrchr(p, '"')) != NULL) {
 							*endq = '\0';
 						}
+					} else {
+						char_t *endp = p;
+						while (*endp != '\0' && *endp != ';' && *endp != ' ' &&
+						       *endp != '\t' && *endp != '\r' && *endp != '\n') {
+							endp++;
+						}
+						*endp = '\0';
 					}
 					bfreeSafe(B_L, wp->multiPartBoundary);
 					wp->multiPartBoundary = balloc(B_L, gstrlen(p) + 3);
@@ -2556,7 +2569,11 @@ int websAlloc(int sid)
     /* LohCT: Initialize to NULL */
     wp->multiPartBoundary = NULL;
 
-	ringqOpen(&wp->header, WEBS_HEADER_BUFINC, WEBS_MAX_HEADER);
+	if (ringqOpen(&wp->header, WEBS_HEADER_BUFINC, WEBS_MAX_HEADER) < 0) {
+		hFree((void***) &webs, wid);
+		bfree(B_L, wp);
+		return -1;
+	}
 
 /*
  *	Create storage for the CGI variables. We supply the symbol tables for
@@ -2839,7 +2856,8 @@ int websGetRequestWritten(webs_t wp)
 
 void websSetHost(char_t *host)
 {
-	gstrncpy(websHost, host, TSZ(websHost));
+	gstrncpy(websHost, host, TSZ(websHost) - 1);
+	websHost[TSZ(websHost) - 1] = '\0';
 }
 
 /******************************************************************************/
@@ -2864,7 +2882,8 @@ void websSetIpaddr(char_t *ipaddr)
 {
 	a_assert(ipaddr && *ipaddr);
 
-	gstrncpy(websIpaddr, ipaddr, TSZ(websIpaddr));
+	gstrncpy(websIpaddr, ipaddr, TSZ(websIpaddr) - 1);
+	websIpaddr[TSZ(websIpaddr) - 1] = '\0';
 }
 
 /******************************************************************************/
@@ -3012,7 +3031,8 @@ char_t *websGetDateString(websStatType *sbuf)
 
 void websSetTimeMark(webs_t wp)
 {
-	wp->timestamp = time(0);
+	extern long websReadMonotonicSec(void);
+	wp->timestamp = (time_t)websReadMonotonicSec();
 }
 
 /******************************************************************************/
@@ -3022,8 +3042,15 @@ void websSetTimeMark(webs_t wp)
 
 static int websGetTimeSinceMark(webs_t wp)
 {
-	int diff = (int)(time(0) - wp->timestamp);
-	return (diff < 0) ? 0 : diff;
+	extern long websReadMonotonicSec(void);
+	long diff = websReadMonotonicSec() - (long)wp->timestamp;
+	if (diff < 0) {
+		return 0;
+	}
+	if (diff > 2000000L) {
+		return 2000000;
+	}
+	return (int)diff;
 }
 
 /******************************************************************************/
@@ -3163,11 +3190,24 @@ static void extractUploadedFileContent(webs_t wp)
                                             gstrncat(tmpNameStr, &tmpStartStr[10], tmpValLenByte);
                                         }
                                     }    /* if ((tmpEndStr = gstrchr(&tmpStartStr[10], '\"')) != NULL) */
-                                    if (endPart <= part + 2) {
-                                        return;
+                                    if (endPart <= part) {
+                                        continue;
                                     }
-                                    wp->FileContentLen = (int)endPart - (int)part - 2; /* exclude the ending \r\n */
-                                    wp->FileContent= part;
+                                    {
+                                        int trimLen = 0;
+                                        if (endPart - part >= 2 && endPart[-2] == '\r' && endPart[-1] == '\n') {
+                                            trimLen = 2;
+                                        } else if (endPart - part >= 1 && endPart[-1] == '\n') {
+                                            trimLen = 1;
+                                        }
+                                        wp->FileContentLen = (int)(endPart - part) - trimLen;
+                                        if (wp->FileContentLen <= 0) {
+                                            wp->FileContentLen = 0;
+                                            wp->FileContent = NULL;
+                                            continue;
+                                        }
+                                        wp->FileContent = part;
+                                    }
                                 }
                             } else if ((tmpStartStr = gstrstr(buf, "form-data; name=")) != NULL) {
                                 /* this the parameter part */
@@ -3253,7 +3293,8 @@ void websSetRealm(char_t *realmName)
 {
 	a_assert(realmName);
 
-	gstrncpy(websRealm, realmName, TSZ(websRealm));
+	gstrncpy(websRealm, realmName, TSZ(websRealm) - 1);
+	websRealm[TSZ(websRealm) - 1] = '\0';
 }
 
 /******************************************************************************/

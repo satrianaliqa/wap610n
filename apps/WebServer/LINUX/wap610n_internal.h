@@ -16,7 +16,9 @@
 extern int waitOtherProcess;
 extern time_t waitOtherProcessSince;
 
-/* Monotonic apply-lock helpers (sysconf_util.c) */
+/* Monotonic apply-lock & process helpers (sysconf_util.c) */
+long websReadMonotonicSec(void);
+void websCloseInheritedFds(void);
 int isWaitOtherProcessBusy(void);
 void setWaitOtherProcess(int busy);
 

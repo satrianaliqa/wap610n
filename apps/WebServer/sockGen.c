@@ -749,86 +749,43 @@ int socketSelect(int sid, int timeout)
 /*
  *	Allocate and zero the select masks
  */
-	nwords = (socketHighestFd + NFDBITS) / NFDBITS;
-	len = nwords * sizeof(int);
+	{
+		fd_mask stackRead[FD_SETSIZE / NFDBITS + 1];
+		fd_mask stackWrite[FD_SETSIZE / NFDBITS + 1];
+		fd_mask stackExcept[FD_SETSIZE / NFDBITS + 1];
+		int useHeap = (socketHighestFd >= FD_SETSIZE) ? 1 : 0;
 
-	readFds = balloc(B_L, len);
-	writeFds = balloc(B_L, len);
-	exceptFds = balloc(B_L, len);
-	if (readFds == NULL || writeFds == NULL || exceptFds == NULL) {
-		bfreeSafe(B_L, readFds);
-		bfreeSafe(B_L, writeFds);
-		bfreeSafe(B_L, exceptFds);
-		return -1;
-	}
-	memset(readFds, 0, len);
-	memset(writeFds, 0, len);
-	memset(exceptFds, 0, len);
-
-	tv.tv_sec = timeout / 1000;
-	tv.tv_usec = (timeout % 1000) * 1000;
-
-/*
- *	Set the select event masks for events to watch
- */
-	all = nEvents = 0;
-
-	if (sid < 0) {
-		all++;
-		sid = 0;
-	}
-
-	for (; sid < socketMax; sid++) {
-		if ((sp = socketList[sid]) == NULL) {
-			if (all == 0) {
-				break;
-			} else {
-				continue;
+		nwords = (socketHighestFd + NFDBITS) / NFDBITS;
+		len = nwords * sizeof(int);
+		if (useHeap) {
+			readFds = balloc(B_L, len);
+			writeFds = balloc(B_L, len);
+			exceptFds = balloc(B_L, len);
+			if (readFds == NULL || writeFds == NULL || exceptFds == NULL) {
+				bfreeSafe(B_L, readFds);
+				bfreeSafe(B_L, writeFds);
+				bfreeSafe(B_L, exceptFds);
+				return -1;
 			}
+		} else {
+			readFds = stackRead;
+			writeFds = stackWrite;
+			exceptFds = stackExcept;
 		}
-		a_assert(sp);
+		memset(readFds, 0, len);
+		memset(writeFds, 0, len);
+		memset(exceptFds, 0, len);
 
-/*
- * 		Initialize the ready masks and compute the mask offsets.
- */
-		index = sp->sock / (NBBY * sizeof(fd_mask));
-		bit = 1 << (sp->sock % (NBBY * sizeof(fd_mask)));
-		
-/*
- * 		Set the appropriate bit in the ready masks for the sp->sock.
- */
-		if (sp->handlerMask & SOCKET_READABLE) {
-			readFds[index] |= bit;
-			nEvents++;
-			if (socketInputBuffered(sid) > 0) {
-				tv.tv_sec = 0;
-				tv.tv_usec = 0;
-			}
-		}
-		if (sp->handlerMask & SOCKET_WRITABLE) {
-			writeFds[index] |= bit;
-			nEvents++;
-		}
-		if (sp->handlerMask & SOCKET_EXCEPTION) {
-			exceptFds[index] |= bit;
-			nEvents++;
-		}
-		if (! all) {
-			break;
-		}
-	}
+		tv.tv_sec = timeout / 1000;
+		tv.tv_usec = (timeout % 1000) * 1000;
 
-/*
- * 	Wait for the event or a timeout. Reset nEvents to be the number of actual
- *	events now.
- */
-	nEvents = select(socketHighestFd + 1, (fd_set *) readFds,
-		(fd_set *) writeFds, (fd_set *) exceptFds, &tv);
+		all = nEvents = 0;
 
-	if (nEvents > 0) {
-		if (all) {
+		if (sid < 0) {
+			all++;
 			sid = 0;
 		}
+
 		for (; sid < socketMax; sid++) {
 			if ((sp = socketList[sid]) == NULL) {
 				if (all == 0) {
@@ -837,30 +794,88 @@ int socketSelect(int sid, int timeout)
 					continue;
 				}
 			}
+			if (sp->sock < 0) {
+				if (!all) {
+					break;
+				}
+				continue;
+			}
+			a_assert(sp);
 
 			index = sp->sock / (NBBY * sizeof(fd_mask));
 			bit = 1 << (sp->sock % (NBBY * sizeof(fd_mask)));
 
-			if (readFds[index] & bit || socketInputBuffered(sid) > 0) {
-				sp->currentEvents |= SOCKET_READABLE;
+			if (sp->handlerMask & SOCKET_READABLE) {
+				readFds[index] |= bit;
+				nEvents++;
+				if (socketInputBuffered(sid) > 0) {
+					tv.tv_sec = 0;
+					tv.tv_usec = 0;
+				}
 			}
-			if (writeFds[index] & bit) {
-				sp->currentEvents |= SOCKET_WRITABLE;
+			if (sp->handlerMask & SOCKET_WRITABLE) {
+				writeFds[index] |= bit;
+				nEvents++;
 			}
-			if (exceptFds[index] & bit) {
-				sp->currentEvents |= SOCKET_EXCEPTION;
+			if (sp->handlerMask & SOCKET_EXCEPTION) {
+				exceptFds[index] |= bit;
+				nEvents++;
 			}
 			if (! all) {
 				break;
 			}
 		}
+
+		do {
+			nEvents = select(socketHighestFd + 1, (fd_set *) readFds,
+				(fd_set *) writeFds, (fd_set *) exceptFds, &tv);
+		} while (nEvents < 0 && errno == EINTR);
+
+		if (nEvents > 0) {
+			if (all) {
+				sid = 0;
+			}
+			for (; sid < socketMax; sid++) {
+				if ((sp = socketList[sid]) == NULL) {
+					if (all == 0) {
+						break;
+					} else {
+						continue;
+					}
+				}
+				if (sp->sock < 0) {
+					if (!all) {
+						break;
+					}
+					continue;
+				}
+
+				index = sp->sock / (NBBY * sizeof(fd_mask));
+				bit = 1 << (sp->sock % (NBBY * sizeof(fd_mask)));
+
+				if (readFds[index] & bit || socketInputBuffered(sid) > 0) {
+					sp->currentEvents |= SOCKET_READABLE;
+				}
+				if (writeFds[index] & bit) {
+					sp->currentEvents |= SOCKET_WRITABLE;
+				}
+				if (exceptFds[index] & bit) {
+					sp->currentEvents |= SOCKET_EXCEPTION;
+				}
+				if (! all) {
+					break;
+				}
+			}
+		}
+
+		if (useHeap) {
+			bfree(B_L, readFds);
+			bfree(B_L, writeFds);
+			bfree(B_L, exceptFds);
+		}
+
+		return nEvents;
 	}
-
-	bfree(B_L, readFds);
-	bfree(B_L, writeFds);
-	bfree(B_L, exceptFds);
-
-	return nEvents;
 }
 #endif /* WIN || CE */
 

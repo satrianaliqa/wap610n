@@ -41,14 +41,28 @@ typedef struct {
 
 static int wlIsDigitsInRange(const char *s, long minVal, long maxVal)
 {
-	char *endp;
+	const char *p;
+	char *endp = NULL;
 	long val;
 
 	if (s == NULL || s[0] == '\0') {
 		return 0;
 	}
+	p = s;
+	if (*p == '-') {
+		if (minVal >= 0 || p[1] == '\0') {
+			return 0;
+		}
+		p++;
+	}
+	while (*p != '\0') {
+		if (*p < '0' || *p > '9') {
+			return 0;
+		}
+		p++;
+	}
 	val = strtol(s, &endp, 10);
-	if (*endp != '\0') {
+	if (endp == NULL || *endp != '\0') {
 		return 0;
 	}
 	return (val >= minVal && val <= maxVal) ? 1 : 0;
@@ -156,13 +170,8 @@ static void wlFormatWepKey(const char *raw, char *out, size_t outSz)
 
 static void wlCloseInheritedFds(void)
 {
-	int fd;
-
-	signal(SIGCHLD, SIG_DFL);
-	signal(SIGPIPE, SIG_DFL);
-	for (fd = 3; fd < 256; fd++) {
-		close(fd);
-	}
+	extern void websCloseInheritedFds(void);
+	websCloseInheritedFds();
 }
 
 static char *wlReadFileAlloc(const char *path, size_t *outLen)
@@ -597,6 +606,43 @@ static void wlApplySecurityCommon(webs_t wp, int redirectAfter)
 	wepRaw[2] = websGetVar(wp, T("WEPKey2"), T(""));
 	wepRaw[3] = websGetVar(wp, T("WEPKey3"), T(""));
 
+	/* Strict input validation to prevent wlan0.conf / hostapd0.conf injection */
+	if ((secMode != NULL && secMode[0] != '\0' && !wlIsDigitsInRange(secMode, 0, 5)) ||
+	    (defWepKey != NULL && defWepKey[0] != '\0' && !wlIsDigitsInRange(defWepKey, 0, 3)) ||
+	    (wepLen != NULL && wepLen[0] != '\0' && !wlIsDigitsInRange(wepLen, 0, 128)) ||
+	    (wepAuth != NULL && wepAuth[0] != '\0' && !wlIsDigitsInRange(wepAuth, 0, 3)) ||
+	    (wpaPMode != NULL && wpaPMode[0] != '\0' && !wlIsDigitsInRange(wpaPMode, 0, 4)) ||
+	    (wpaPEnc != NULL && wpaPEnc[0] != '\0' && !wlIsDigitsInRange(wpaPEnc, 0, 4)) ||
+	    (wpaPsk != NULL && wpaPsk[0] != '\0' && !wlIsSafeText(wpaPsk, 64)) ||
+	    (wpaEMode != NULL && wpaEMode[0] != '\0' && !wlIsDigitsInRange(wpaEMode, 0, 4)) ||
+	    (wpaEEnc != NULL && wpaEEnc[0] != '\0' && !wlIsDigitsInRange(wpaEEnc, 0, 4)) ||
+	    (wpaRadPort != NULL && wpaRadPort[0] != '\0' && !wlIsDigitsInRange(wpaRadPort, 1, 65535)) ||
+	    (wpaRadKey != NULL && wpaRadKey[0] != '\0' && !wlIsSafeText(wpaRadKey, 63)) ||
+	    (radRekey != NULL && radRekey[0] != '\0' && !wlIsDigitsInRange(radRekey, 0, 86400)) ||
+	    (freqBand != NULL && freqBand[0] != '\0' && !wlIsDigitsInRange(freqBand, 0, 2))) {
+		if (redirectAfter) {
+			websError(wp, 400, T("Invalid wireless security parameter"));
+		}
+		return;
+	}
+	if (wpaRadIp != NULL && wpaRadIp[0] != '\0') {
+		extern int websIsValidIpv4(const char *s);
+		if (!websIsValidIpv4(wpaRadIp)) {
+			if (redirectAfter) {
+				websError(wp, 400, T("Invalid RADIUS IP address"));
+			}
+			return;
+		}
+	}
+	for (i = 0; i < 4; i++) {
+		if (wepRaw[i] != NULL && wepRaw[i][0] != '\0' && !wlIsSafeText(wepRaw[i], 32)) {
+			if (redirectAfter) {
+				websError(wp, 400, T("Invalid WEP key"));
+			}
+			return;
+		}
+	}
+
 	if (secMode != NULL && secMode[0] != '\0') {
 		MT_Set_Param(T("NonProcSecurityMode"), secMode, 1);
 		paramNames[paramCount++] = T("NonProcSecurityMode");
@@ -682,9 +728,15 @@ static void wlApplySecurityCommon(webs_t wp, int redirectAfter)
 		char quotedSsid[300];
 		char pModeBuf[8];
 
-		if (essid == NULL || essid[0] == '\0') {
+		if (essid == NULL || essid[0] == '\0' || !wlIsSafeText(essid, 32)) {
 			if (redirectAfter) {
-				websError(wp, 400, T("Missing ESSID"));
+				websError(wp, 400, T("Invalid or missing ESSID"));
+			}
+			return;
+		}
+		if (bssid != NULL && bssid[0] != '\0' && strcmp(bssid, "Auto") != 0 && !wlIsValidMac(bssid)) {
+			if (redirectAfter) {
+				websError(wp, 400, T("Invalid BSSID"));
 			}
 			return;
 		}
@@ -728,6 +780,10 @@ static void formWirelessSecurity(webs_t wp, char_t *path, char_t *query)
 {
 	(void)path;
 	(void)query;
+	if (isWaitOtherProcessBusy() != 0) {
+		websError(wp, 503, T("Device busy applying configuration"));
+		return;
+	}
 	wlApplySecurityCommon(wp, 1);
 }
 
@@ -739,6 +795,10 @@ static void formWirelessWPS(webs_t wp, char_t *path, char_t *query)
 	(void)path;
 	(void)query;
 
+	if (isWaitOtherProcessBusy() != 0) {
+		websError(wp, 503, T("Device busy applying configuration"));
+		return;
+	}
 	if (wpsEn != NULL && wlIsDigitsInRange(wpsEn, 0, 1)) {
 		MT_Set_Param(T("NonProc_WPS_ActivateWPS"), wpsEn, 1);
 		paramNames[0] = T("NonProc_WPS_ActivateWPS");
@@ -954,6 +1014,10 @@ static void formMacFilter(webs_t wp, char_t *path, char_t *query)
 		}
 	}
 
+	if (isWaitOtherProcessBusy() != 0) {
+		websError(wp, 503, T("Device busy applying configuration"));
+		return;
+	}
 	if (!wlIsDigitsInRange(aclMode, 0, 2)) {
 		websError(wp, 400, T("Invalid ACL mode"));
 		return;
@@ -1236,6 +1300,7 @@ static void formUpdateSiteSurvey(webs_t wp, char_t *path, char_t *query)
 	if (entries != NULL) {
 		free(entries);
 	}
+	unlink("/var/scanning");
 	startWPS_PBC();
 	websDone(wp, 200);
 }

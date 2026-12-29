@@ -86,6 +86,33 @@ int websCheckSameOrigin(webs_t wp)
 	return 1;
 }
 
+static int isReadOnlyFormName(const char_t *formName)
+{
+	static const char * const readOnlyForms[] = {
+		"dumpFirmware",
+		"getCurrentWPSStatus",
+		"updateBurnProgress",
+		"updateLinkStatus",
+		"updateWPSStatus",
+		"updateSiteSurvey",
+		"updateIPAddress",
+		"waitDHCPInfo",
+		"checkDHCPMode",
+		"guiWaitEthernetUP"
+	};
+	size_t i;
+
+	if (formName == NULL || *formName == '\0') {
+		return 0;
+	}
+	for (i = 0; i < sizeof(readOnlyForms) / sizeof(readOnlyForms[0]); i++) {
+		if (gstrcmp(formName, T(readOnlyForms[i])) == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 /*
  *	Process a form request. Returns 1 always to indicate it handled the URL
  */
@@ -121,6 +148,11 @@ int websFormHandler(webs_t wp, char_t *urlPrefix, char_t *webDir, int arg,
 	formName++;
 	if ((cp = gstrchr(formName, '/')) != NULL) {
 		websError(wp, 404, T("Form not found"));
+		return 1;
+	}
+
+	if ((wp->flags & WEBS_POST_REQUEST) == 0 && !isReadOnlyFormName(formName)) {
+		websError(wp, 405, T("Method Not Allowed: POST required"));
 		return 1;
 	}
 
