@@ -15,13 +15,15 @@ DIAG_LOG=/bin/diag_log.sh
 ERR_FLAG=/tmp/config_save.err
 
 calc_config_hash() {
-	find "$CONFIG_MNT" -path "$CONFIG_MNT/lost+found" -prune -o \( -type f -o -type l \) -print 2>/dev/null | sort | while IFS= read -r f; do
+	_h=$(find "$CONFIG_MNT" -path "$CONFIG_MNT/lost+found" -prune -o \( -type f -o -type l \) -print 2>/dev/null | sort | while IFS= read -r f; do
 		if [ -L "$f" ]; then
 			printf 'L %s -> %s\n' "$f" "$(readlink "$f" 2>/dev/null)"
 		else
 			md5sum "$f" 2>/dev/null
 		fi
-	done | md5sum 2>/dev/null | awk '{print $1}'
+	done | md5sum 2>/dev/null | awk '{print $1}')
+	[ "$_h" = "d41d8cd98f00b204e9800998ecf8427e" ] && _h=""
+	printf '%s' "$_h"
 }
 
 save_fail() {
@@ -62,7 +64,13 @@ fi
 # Flush dirty pages of the loopback mount into /tmp/fs.img without unmounting /mnt/jffs2
 # so concurrent readers (/mnt/jffs2/wlan0.conf, /mnt/jffs2/sys.conf) never see an empty mountpoint.
 sync
-if grep -q " $CONFIG_MNT " /proc/mounts 2>/dev/null
+if ! grep -q " $CONFIG_MNT " /proc/mounts 2>/dev/null
+then
+	echo " ($$) config_umount: $CONFIG_MNT is not mounted; aborting flash write"
+	save_fail "config_umount: $CONFIG_MNT not mounted; aborting flash write"
+	exit 1
+fi
+if true
 then
 	if [ ! -s "$CONFIG_MNT/wlan0.conf" ] || [ ! -s "$CONFIG_MNT/sys.conf" ]; then
 		echo " ($$) config_umount: critical config missing or empty in $CONFIG_MNT; aborting flash write"

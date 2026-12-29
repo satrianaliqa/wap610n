@@ -12,20 +12,21 @@ CGI_LIB="$CGI_DIR/lib"
 [ -d "$CGI_LIB" ] || CGI_LIB="/root/mtlk/web/cgi-bin/lib"
 . "$CGI_LIB/common.sh"
 
-# Retrieve admin password from system configuration (/mnt/jffs2 first)
-ADMIN_PASS=$(wap_admin_pass)
-
 # Authenticate request fail-closed
 if [ -n "$HTTP_AUTHORIZATION" ]; then
+    ADMIN_USER=$(wap_admin_user)
+    ADMIN_PASS=$(wap_admin_pass)
     AUTH_IN=$(printf '%s' "$HTTP_AUTHORIZATION" | sed 's/^[Bb]asic //')
-    EXPECTED_AUTH=$(printf '%s' "admin:$ADMIN_PASS" | uuencode -m - 2>/dev/null | sed '1d;$d' | tr -d '\r\n')
+    EXPECTED_AUTH=$(printf '%s' "${ADMIN_USER}:$ADMIN_PASS" | uuencode -m - 2>/dev/null | sed '1d;$d' | tr -d '\r\n')
     if [ -z "$ADMIN_PASS" ] || [ -z "$EXPECTED_AUTH" ] || [ "$AUTH_IN" != "$EXPECTED_AUTH" ]; then
+        echo "Status: 401 Unauthorized"
         echo "Content-Type: application/json"
         echo ""
         echo '{"status":"error","message":"Unauthorized"}'
         exit 0
     fi
-elif [ -z "$REMOTE_USER" ] && { [ -z "$SERVER_SOFTWARE" ] || [ -z "$GATEWAY_INTERFACE" ]; }; then
+elif [ -z "$REMOTE_USER" ]; then
+    echo "Status: 401 Unauthorized"
     echo "Content-Type: application/json"
     echo ""
     echo '{"status":"error","message":"Unauthorized"}'

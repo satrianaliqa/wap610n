@@ -3,22 +3,23 @@
 set -f
 [ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
-# Retrieve admin password from system configuration (/mnt/jffs2 first)
-ADMIN_PASS=$(wap_admin_pass)
-
 # Authenticate request fail-closed:
 # 1. If HTTP_AUTHORIZATION is present, verify Base64 credentials using BusyBox uuencode.
-# 2. Otherwise require GoAhead CGI execution context (REMOTE_USER or SERVER_SOFTWARE + GATEWAY_INTERFACE).
+# 2. Otherwise require REMOTE_USER from GoAhead CGI execution context.
 if [ -n "$HTTP_AUTHORIZATION" ]; then
+    ADMIN_USER=$(wap_admin_user)
+    ADMIN_PASS=$(wap_admin_pass)
     AUTH_IN=$(printf '%s' "$HTTP_AUTHORIZATION" | sed 's/^[Bb]asic //')
-    EXPECTED_AUTH=$(printf '%s' "admin:$ADMIN_PASS" | uuencode -m - 2>/dev/null | sed '1d;$d' | tr -d '\r\n')
+    EXPECTED_AUTH=$(printf '%s' "${ADMIN_USER}:$ADMIN_PASS" | uuencode -m - 2>/dev/null | sed '1d;$d' | tr -d '\r\n')
     if [ -z "$ADMIN_PASS" ] || [ -z "$EXPECTED_AUTH" ] || [ "$AUTH_IN" != "$EXPECTED_AUTH" ]; then
+        echo "Status: 401 Unauthorized"
         echo "Content-Type: application/json"
         echo ""
         echo '{"status":"error","message":"Unauthorized"}'
         exit 0
     fi
-elif [ -z "$REMOTE_USER" ] && { [ -z "$SERVER_SOFTWARE" ] || [ -z "$GATEWAY_INTERFACE" ]; }; then
+elif [ -z "$REMOTE_USER" ]; then
+    echo "Status: 401 Unauthorized"
     echo "Content-Type: application/json"
     echo ""
     echo '{"status":"error","message":"Unauthorized"}'
@@ -84,11 +85,11 @@ probe_live_state() {
     is_valid_ident "$SSHJ_HOST" || SSHJ_HOST="wap610n"
 
     SSHJ_WATCHDOG=0
-    if is_pidfile_alive /tmp/sshj_tunnel.pid || ps w 2>/dev/null | grep -q '[s]shj_tunnel\.sh'; then
+    if is_pidfile_alive /tmp/sshj_tunnel.pid || ps ww 2>/dev/null | grep -q '[s]shj_tunnel\.sh'; then
         SSHJ_WATCHDOG=1
     fi
     SSHJ_PROC=0
-    if is_pidfile_alive /tmp/sshj_ssh.pid || ps w 2>/dev/null | grep -qE '[ /](ssh|dbclient) .*ssh-j\.com'; then
+    if is_pidfile_alive /tmp/sshj_ssh.pid || ps ww 2>/dev/null | grep -qE '[ /](ssh|dbclient) .*ssh-j\.com'; then
         SSHJ_PROC=1
     fi
     SSHJ_RUNNING=0
@@ -166,7 +167,7 @@ if [ "$REQUEST_METHOD" = "POST" ] && [ -n "$CONTENT_LENGTH" ]; then
         exit 0
     fi
     if [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
-        POST_DATA=$(dd bs=1 count="$CONTENT_LENGTH" 2>/dev/null)
+        POST_DATA=$(head -c "$CONTENT_LENGTH" 2>/dev/null)
         [ -z "$QUERY" ] && QUERY="$POST_DATA" || QUERY="${QUERY}&${POST_DATA}"
     fi
 fi
@@ -359,11 +360,20 @@ else
     fi
     if [ ! -f "/etc/dropbear/dropbear_ed25519_host_key" ] && [ -x /usr/bin/dropbearkey ]; then
         /usr/bin/dropbearkey -t ed25519 -f "/etc/dropbear/dropbear_ed25519_host_key" >/dev/null 2>&1 || true
+        if [ -f "/etc/dropbear/dropbear_ed25519_host_key" ] && [ -x /bin/config_lock.sh ] && /bin/config_lock.sh $$ >/dev/null 2>&1; then
+            mkdir -p /mnt/jffs2/dropbear 2>/dev/null || true
+            chmod 700 /mnt/jffs2/dropbear 2>/dev/null || true
+            cp -f /etc/dropbear/dropbear_ed25519_host_key /mnt/jffs2/dropbear/dropbear_ed25519_host_key 2>/dev/null || true
+            chmod 600 /mnt/jffs2/dropbear/dropbear_ed25519_host_key 2>/dev/null || true
+            /bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+            [ -x /bin/config_save.sh ] && /bin/config_save.sh </dev/null >/dev/null 2>&1 &
+        fi
     fi
     if [ ! -f "/etc/dropbear/dropbear_rsa_host_key" ] && [ -f "/mnt/jffs2/dropbear/dropbear_rsa_host_key" ]; then
         cp -f "/mnt/jffs2/dropbear/dropbear_rsa_host_key" "/etc/dropbear/dropbear_rsa_host_key" 2>/dev/null || true
     fi
-    chmod 600 /etc/dropbear/*_host_key 2>/dev/null || true
+    [ -f "/etc/dropbear/dropbear_ed25519_host_key" ] && chmod 600 "/etc/dropbear/dropbear_ed25519_host_key" 2>/dev/null || true
+    [ -f "/etc/dropbear/dropbear_rsa_host_key" ] && chmod 600 "/etc/dropbear/dropbear_rsa_host_key" 2>/dev/null || true
     if ! pidof dropbear >/dev/null 2>&1; then
         /usr/sbin/dropbear -R -p 22 </dev/null >/dev/null 2>&1 &
     fi

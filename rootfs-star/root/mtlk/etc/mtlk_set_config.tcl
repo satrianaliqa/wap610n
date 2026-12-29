@@ -104,6 +104,8 @@ proc do_config_import {in_file} {
 	}
 	close $sys_t
 	close $wlan_t
+	catch {exec chmod 600 $sys_conf $wlan_conf}
+	catch {file delete -force /tmp/sys_tmp.ini /tmp/wlan_tmp.ini /tmp/mt_param.ini}
 
 	
 	set last_path [pwd]	

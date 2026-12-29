@@ -65,23 +65,24 @@ fi
 
 
 # Copy the config files to /tmp
-# Safety: Try to fix wlan.conf and sys.conf files edited on windows
-dos2unix -u $CONFIGS_PATH/wlan0.conf
+# Safety: Try to fix wlan.conf and sys.conf files edited on windows (only if CRLF present)
+_cr=$(printf '\r')
+grep -q "$_cr" "$CONFIGS_PATH/wlan0.conf" 2>/dev/null && dos2unix -u "$CONFIGS_PATH/wlan0.conf" 2>/dev/null || true
 
 if ! cp $CONFIGS_PATH/wlan0.conf /tmp/wlan0.conf; then
 	$DIAG_LOG "network init: failed copying wlan0.conf to /tmp" 2>/dev/null || true
 	echo "network init: failed copying wlan0.conf" > /tmp/init_failed
 	exit 1
 fi
-dos2unix -u /tmp/wlan0.conf
+grep -q "$_cr" /tmp/wlan0.conf 2>/dev/null && dos2unix -u /tmp/wlan0.conf 2>/dev/null || true
 
-dos2unix -u $CONFIGS_PATH/sys.conf
+grep -q "$_cr" "$CONFIGS_PATH/sys.conf" 2>/dev/null && dos2unix -u "$CONFIGS_PATH/sys.conf" 2>/dev/null || true
 if ! cp $CONFIGS_PATH/sys.conf /tmp/sys.conf; then
 	$DIAG_LOG "network init: failed copying sys.conf to /tmp" 2>/dev/null || true
 	echo "network init: failed copying sys.conf" > /tmp/init_failed
 	exit 1
 fi
-dos2unix -u /tmp/sys.conf
+grep -q "$_cr" /tmp/sys.conf 2>/dev/null && dos2unix -u /tmp/sys.conf 2>/dev/null || true
 
 
 # Get the linux kernel version and set the module extension, 

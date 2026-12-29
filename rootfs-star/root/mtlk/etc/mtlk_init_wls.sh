@@ -180,8 +180,11 @@ driver_params ()
 # 8) 802.11D
 hw_limits ()
 {
-	grep -v "^count" rdlim.ini > /tmp/rdlim.ini
-	mv /tmp/rdlim.ini rdlim.ini
+	if grep -v "^count" rdlim.ini > /tmp/rdlim.ini.$$; then
+		mv -f /tmp/rdlim.ini.$$ rdlim.ini
+	else
+		rm -f /tmp/rdlim.ini.$$
+	fi
 
 	tclsh rdlim.tcl
 	echo END HW LINITS

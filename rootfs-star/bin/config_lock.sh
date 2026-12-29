@@ -75,8 +75,15 @@ do
 
 	if ! kill -0 "$OLDPID" 2>/dev/null
 	then
-		# Serialize stale lock reclaim so two waiters never unlink a fresh owner's lock
-		if mkdir "$RECLAIM_DIR" 2>/dev/null
+		# Serialize stale lock reclaim using an atomic PID symlink (never deadlocks on SIGKILL)
+		if ! ln -s "$PID" "$RECLAIM_DIR" 2>/dev/null; then
+			_rp=$(readlink "$RECLAIM_DIR" 2>/dev/null)
+			case "$_rp" in
+				''|*[!0-9]*) rm -rf "$RECLAIM_DIR" 2>/dev/null || true ;;
+				*) kill -0 "$_rp" 2>/dev/null || rm -rf "$RECLAIM_DIR" 2>/dev/null || true ;;
+			esac
+		fi
+		if [ "$(readlink "$RECLAIM_DIR" 2>/dev/null)" = "$PID" ]
 		then
 			LOCKPID=`get_lock_owner`
 			if [ -n "$LOCKPID" ] && [ "$LOCKPID" = "$OLDPID" ] && ! kill -0 "$LOCKPID" 2>/dev/null
@@ -84,7 +91,7 @@ do
 				echo " ($PID) Removing stale config lock (OLD: $OLDPID)"
 				rm -f "$CONFIG_LOCKFILE"
 			fi
-			rmdir "$RECLAIM_DIR" 2>/dev/null || true
+			rm -f "$RECLAIM_DIR" 2>/dev/null || true
 			WAIT_COUNT=`expr $WAIT_COUNT + 1`
 			continue
 		fi

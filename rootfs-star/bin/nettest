@@ -24,7 +24,8 @@ case "$MODE" in
         echo "[+] Starting nettest server on port $PORT..."
         echo "[+] Waiting for incoming stream (Press Ctrl+C to stop)..."
         rcfile="/tmp/.nettest_srv.$$"
-        trap 'rm -f "$rcfile"' 0 1 2 15
+        trap 'rm -f "$rcfile"' 0
+        trap 'rm -f "$rcfile"; exit 130' 1 2 15
         while true; do
             { nc -l -p "$PORT"; echo $? > "$rcfile"; } | {
                 first=$(dd bs=1 count=1 2>/dev/null | wc -c)
@@ -65,7 +66,8 @@ case "$MODE" in
         echo "[+] Connecting to $TARGET:$PORT (transmitting ${MB} MB)..."
         start_time=$(date +%s)
         rcfile="/tmp/.nettest_rc.$$"
-        trap 'rm -f "$rcfile"' 0 1 2 15
+        trap 'rm -f "$rcfile"' 0
+        trap 'rm -f "$rcfile"; exit 130' 1 2 15
         dd if=/dev/zero bs=64k count=$((MB * 16)) 2>/dev/null | { nc -w 2 "$TARGET" "$PORT"; echo $? > "$rcfile"; }
         nc_rc=$(cat "$rcfile" 2>/dev/null || echo 1)
         rm -f "$rcfile"

@@ -124,6 +124,36 @@ wap_sysconf_get() {
 	return 1
 }
 
+# wap_admin_user
+# Reads AdminUserName / ^AdminUserName from sys.conf, defaulting to "admin".
+wap_admin_user() {
+	for _cf in /mnt/jffs2/sys.conf /tmp/sys.conf /etc/sys.conf /root/mtlk/etc/sys.conf; do
+		[ -r "$_cf" ] || continue
+		_found=0
+		_val=""
+		while IFS= read -r _line || [ -n "$_line" ]; do
+			case "$_line" in
+				*AdminUserName*=*) ;;
+				*) continue ;;
+			esac
+			_wap_trim_into "${_line%%=*}"
+			case "$_WAP_T" in
+				AdminUserName|\^AdminUserName)
+					_wap_trim_into "${_line#*=}"
+					_val="$_WAP_T"
+					_found=1
+					;;
+			esac
+		done < "$_cf"
+		if [ "$_found" = "1" ] && [ -n "$_val" ]; then
+			printf '%s' "$_val"
+			return 0
+		fi
+	done
+	printf 'admin'
+	return 0
+}
+
 # wap_admin_pass
 # Reads AdminPassword / ^AdminPassword / Password / ^Password from sys.conf.
 wap_admin_pass() {
@@ -160,12 +190,19 @@ wap_cgi_check_origin() {
 	[ -n "$HTTP_HOST" ] || return 0
 	_src="${HTTP_ORIGIN:-$HTTP_REFERER}"
 	[ -n "$_src" ] || return 0
+	[ "$_src" = "null" ] && return 1
 	case "$_src" in
 		https://*) _src="${_src#https://}" ;;
 		http://*)  _src="${_src#http://}" ;;
+		*) return 1 ;;
 	esac
 	_src="${_src%%/*}"
-	if [ -n "$_src" ] && [ "$_src" != "$HTTP_HOST" ]; then
+	_src="${_src%%\?*}"
+	_src="${_src%%#*}"
+	_host="$HTTP_HOST"
+	_src="${_src%:80}"
+	_host="${_host%:80}"
+	if [ -z "$_src" ] || [ "$_src" != "$_host" ]; then
 		return 1
 	fi
 	return 0

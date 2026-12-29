@@ -95,14 +95,17 @@ proc config_load {config_file} {
 proc config_save {config_file_name config_file_contents} {
 	set config_file_contents [join $config_file_contents "\n"]
 	set locked 0
-	if {[catch {exec config_lock.sh [pid]}] == 0} {
-		set locked 1
+	if {[catch {exec config_lock.sh [pid]}] != 0} {
+		debug_puts "mtlk_wps_cmd.tcl: config_lock.sh failed; aborting save"
+		return 0
 	}
-	if {![catch {set fp [open "$::g_web_tmp_folder/tmp_config.conf" w]}]} {
+	set locked 1
+	set tmp_cfg "$::g_web_tmp_folder/tmp_config.[pid].conf"
+	if {![catch {set fp [open $tmp_cfg w]}]} {
 		puts $fp $config_file_contents
 		close $fp
-		catch {exec chmod 600 $::g_web_tmp_folder/tmp_config.conf}
-		catch {exec mv -f $::g_web_tmp_folder/tmp_config.conf $config_file_name}
+		catch {exec chmod 600 $tmp_cfg}
+		catch {exec mv -f $tmp_cfg $config_file_name}
 	}
 	if {$locked == 1} {
 		catch {exec config_unlock.sh [pid]}
@@ -141,13 +144,8 @@ proc set_param {config_file_contents param value} {
 	return $new_contents
 }
 
-debug_puts "mtlk_wps_cmd.tcl: action=$action"
-
-# Load wlan0.conf and sys.conf configuration files
-# Jacky.Yang 28-Jul-2009, drop original get wlan0.conf rule to avoid racing condition issue.
-#set wlan [config_load $::g_web_config_folder/wlan0.conf]
-catch {exec cp $::g_web_config_folder/wlan0.conf /var/wlan0.conf}
-set wlan [config_load /var/wlan0.conf]
+# Load wlan0.conf and sys.conf configuration files directly (avoid /var/wlan0.conf copy race)
+set wlan [config_load $::g_web_config_folder/wlan0.conf]
 
 #Add for pass WPS test of TestDevice.App 11.1.8319.0 by Ricky Cao on Nov. 19 2008
 set retry 0
@@ -610,6 +608,7 @@ set action [lindex $::argv 0]
 set actionValid 0
 set wpsSessionStat [getWPSSessionStat]
 init_wps_logging
+debug_puts "mtlk_wps_cmd.tcl: action=$action"
 
 if {$action != "save_settings"} {
 	if {![acquire_wps_cmd_lock]} {
@@ -658,18 +657,17 @@ if {$action =="conf_via_pin" } {
 		# use when NonProc_WPS_ApStatus = 0
 		set WPS_ApStatus [get_param NonProc_WPS_ApStatus $wlan]
 		if {$WPS_ApStatus == 0} {
-			set locked 0
 			if {[catch {exec config_lock.sh [pid]}] == 0} {
-				set locked 1
-			}
-			exec cat $::g_web_config_folder/wlan0.conf | grep -v NonProc_WPS_ApStatus > /tmp/tmpwlan
-			exec echo NonProc_WPS_ApStatus = 1 >> /tmp/tmpwlan
-			catch {exec chmod 600 /tmp/tmpwlan}
-			exec cp -pf /tmp/tmpwlan $::g_web_config_folder/wlan0.conf
-			exec cp -pf $::g_web_config_folder/wlan0.conf /tmp/wlan0.conf
-			catch {exec rm -f /tmp/tmpwlan}
-			if {$locked == 1} {
+				set tmp_wlan "/tmp/tmpwlan.[pid]"
+				if {[catch {
+					exec sh -c "grep -v NonProc_WPS_ApStatus '$::g_web_config_folder/wlan0.conf' > '$tmp_wlan' && echo 'NonProc_WPS_ApStatus = 1' >> '$tmp_wlan' && chmod 600 '$tmp_wlan' && cp -pf '$tmp_wlan' '$::g_web_config_folder/wlan0.conf' && cp -pf '$::g_web_config_folder/wlan0.conf' /tmp/wlan0.conf"
+				}]} {
+					debug_puts "mtlk_wps_cmd.tcl: failed updating NonProc_WPS_ApStatus"
+				}
+				catch {exec rm -f $tmp_wlan}
 				catch {exec config_unlock.sh [pid]}
+			} else {
+				debug_puts "mtlk_wps_cmd.tcl: config_lock.sh failed; skipping NonProc_WPS_ApStatus update"
 			}
 			catch {exec $g_web_wpa_app_folder/mtlk_restart_wps.sh > /dev/null}		
 		}
@@ -709,18 +707,17 @@ if {$action =="conf_via_pbc" } {
 		# use when NonProc_WPS_ApStatus = 0
 		set WPS_ApStatus [get_param NonProc_WPS_ApStatus $wlan]
 		if {$WPS_ApStatus == 0} {
-			set locked 0
 			if {[catch {exec config_lock.sh [pid]}] == 0} {
-				set locked 1
-			}
-			exec cat $::g_web_config_folder/wlan0.conf | grep -v NonProc_WPS_ApStatus > /tmp/tmpwlan
-			exec echo NonProc_WPS_ApStatus = 1 >> /tmp/tmpwlan
-			catch {exec chmod 600 /tmp/tmpwlan}
-			exec cp -pf /tmp/tmpwlan $::g_web_config_folder/wlan0.conf
-			exec cp -pf $::g_web_config_folder/wlan0.conf /tmp/wlan0.conf
-			catch {exec rm -f /tmp/tmpwlan}
-			if {$locked == 1} {
+				set tmp_wlan "/tmp/tmpwlan.[pid]"
+				if {[catch {
+					exec sh -c "grep -v NonProc_WPS_ApStatus '$::g_web_config_folder/wlan0.conf' > '$tmp_wlan' && echo 'NonProc_WPS_ApStatus = 1' >> '$tmp_wlan' && chmod 600 '$tmp_wlan' && cp -pf '$tmp_wlan' '$::g_web_config_folder/wlan0.conf' && cp -pf '$::g_web_config_folder/wlan0.conf' /tmp/wlan0.conf"
+				}]} {
+					debug_puts "mtlk_wps_cmd.tcl: failed updating NonProc_WPS_ApStatus"
+				}
+				catch {exec rm -f $tmp_wlan}
 				catch {exec config_unlock.sh [pid]}
+			} else {
+				debug_puts "mtlk_wps_cmd.tcl: config_lock.sh failed; skipping NonProc_WPS_ApStatus update"
 			}
 			catch {exec $g_web_wpa_app_folder/mtlk_restart_wps.sh > /dev/null}		
 		}

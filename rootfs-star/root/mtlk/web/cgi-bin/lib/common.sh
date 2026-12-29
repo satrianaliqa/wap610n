@@ -15,7 +15,9 @@ json_error() {
 }
 
 json_esc() {
-    tr -d '\001-\010\013\014\016-\037\177' | awk '{
+    # BusyBox 1.8.1 tr misparses octal ranges as literal '-'; strip control chars in awk.
+    awk '{
+        gsub(/[\001-\010\013\014\016-\037\177]/, "")
         gsub(/\\/, "\\\\")
         gsub(/"/, "\\\"")
         gsub(/\r/, "")
@@ -70,15 +72,21 @@ url_decode() {
 
 is_ipv4() {
     case "$1" in
+        ''|*[!0-9.]*) return 1 ;;
+        *.*.*.*.*) return 1 ;;
         [0-9]*.[0-9]*.[0-9]*.[0-9]*)
-            IFS='.' read -r _a _b _c _d <<EOF
-$1
-EOF
-            for _o in "$_a" "$_b" "$_c" "$_d"; do
-                case "$_o" in ''|*[!0-9]*) return 1 ;; esac
+            _old_ifs="$IFS"
+            IFS='.'
+            set -- $1
+            IFS="$_old_ifs"
+            [ "$#" -eq 4 ] || return 1
+            for _o in "$1" "$2" "$3" "$4"; do
+                case "$_o" in
+                    ''|0[0-9]*|*[!0-9]*) return 1 ;;
+                esac
                 [ "$_o" -ge 0 ] && [ "$_o" -le 255 ] || return 1
             done
-            [ "$_a" -ne 0 ] && [ "$_a" -ne 127 ] && [ "$_a" -lt 224 ] || return 1
+            [ "$1" -ne 0 ] && [ "$1" -ne 127 ] && [ "$1" -lt 224 ] || return 1
             return 0
             ;;
         *) return 1 ;;

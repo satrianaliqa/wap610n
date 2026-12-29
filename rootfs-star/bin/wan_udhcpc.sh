@@ -7,12 +7,16 @@ WAN_STATUS="/tmp/wan_status.conf"
 
 is_ipv4() {
     case "$1" in
+        ''|*[!0-9.]*) return 1 ;;
+        *.*.*.*.*) return 1 ;;
         [0-9]*.[0-9]*.[0-9]*.[0-9]*)
-            IFS='.' read -r a b c d <<EOF
-$1
-EOF
-            for o in "$a" "$b" "$c" "$d"; do
-                case "$o" in ''|*[!0-9]*) return 1 ;; esac
+            _old_ifs="$IFS"
+            IFS='.'
+            set -- $1
+            IFS="$_old_ifs"
+            [ "$#" -eq 4 ] || return 1
+            for o in "$1" "$2" "$3" "$4"; do
+                case "$o" in ''|0[0-9]*|*[!0-9]*) return 1 ;; esac
                 [ "$o" -ge 0 ] && [ "$o" -le 255 ] || return 1
             done
             return 0
@@ -38,6 +42,8 @@ write_status() {
 case "$1" in
     deconfig)
         ifconfig "$interface" 0.0.0.0 2>/dev/null || true
+        _ri=0
+        while [ "$_ri" -lt 16 ] && route del default dev "$interface" >/dev/null 2>&1; do _ri=$((_ri + 1)); done
         rm -f "$WAN_STATUS" 2>/dev/null || true
         ;;
     renew|bound)
@@ -72,8 +78,9 @@ case "$1" in
                 *) [ "$mtu" -ge 576 ] && [ "$mtu" -le 1500 ] && ifconfig "$interface" mtu "$mtu" 2>/dev/null || true ;;
             esac
         fi
-        if [ -n "$gw" ]; then
-            while route del default >/dev/null 2>&1; do :; done
+        if [ -n "$gw" ] && [ "$gw" != "0.0.0.0" ]; then
+            _ri=0
+            while [ "$_ri" -lt 16 ] && route del default >/dev/null 2>&1; do _ri=$((_ri + 1)); done
             route add default gw "$gw" dev "$interface" 2>/dev/null || true
         fi
         : > /tmp/resolv.conf.tmp.$$
@@ -86,6 +93,9 @@ case "$1" in
         mv -f /tmp/resolv.conf.tmp.$$ /tmp/resolv.conf 2>/dev/null || true
         write_status
         [ -x /bin/router_apply.sh ] && /bin/router_apply.sh firewall >/dev/null 2>&1 || true
+        if [ "$1" = "bound" ] && [ -x /bin/timesync.sh ]; then
+            /bin/timesync.sh --once </dev/null >/dev/null 2>&1 &
+        fi
         ;;
 esac
 exit 0

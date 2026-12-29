@@ -115,13 +115,15 @@ write_hostapd_conf() {
 				echo "auth_algs=$auth"
 				idx=0
 				for kv in "$k1" "$k2" "$k3" "$k4"; do
+					kv=$(strip_cr_lf "$kv")
 					if [ -n "$kv" ]; then
 						case "$kv" in
 							0x*|0X*)
 								echo "wep_key${idx}=${kv#??}"
 								;;
 							*)
-								echo "wep_key${idx}=\"${kv}\""
+								esc_wep=$(wpa_escape "$kv")
+								echo "wep_key${idx}=\"${esc_wep}\""
 								;;
 						esac
 					fi
@@ -131,6 +133,9 @@ write_hostapd_conf() {
 				echo "# ------AP is in WEP mode------"
 				;;
 			WEP_RADIUS)
+				rad_ip=$(strip_cr_lf "$rad_ip")
+				rad_port=$(strip_cr_lf "$rad_port")
+				rad_key=$(strip_cr_lf "$rad_key")
 				case "$rad_port" in
 					''|*[!0-9]*) rad_port=1812 ;;
 				esac
@@ -166,6 +171,10 @@ write_hostapd_conf() {
 				echo "# ------AP is in WPA/WPA2 PSK, $encap_txt mode------"
 				;;
 			WPA_ENTERPRISE)
+				rad_ip=$(strip_cr_lf "$rad_ip")
+				rad_port=$(strip_cr_lf "$rad_port")
+				rad_key=$(strip_cr_lf "$rad_key")
+				rad_int=$(strip_cr_lf "$rad_int")
 				case "$rad_port" in
 					''|*[!0-9]*) rad_port=1812 ;;
 				esac
@@ -243,6 +252,7 @@ write_supplicant_conf() {
 				echo "	key_mgmt=NONE"
 				idx=0
 				for kv in "$k1" "$k2" "$k3" "$k4"; do
+					kv=$(strip_cr_lf "$kv")
 					if [ -n "$kv" ]; then
 						case "$kv" in
 							0x*|0X*)
@@ -312,8 +322,12 @@ save_security() {
 
 	if [ "$force_disconn" = "1" ]; then
 		logger -t init_security "forceWlanDisconnect=1, clearing wpa_supplicant config" 2>/dev/null || true
-		: > "${WPA_CONF_FILE}.tmp.$$" && mv -f "${WPA_CONF_FILE}.tmp.$$" "$WPA_CONF_FILE" 2>/dev/null || true
-		return 0
+		_empty_wc="${WPA_CONF_FILE}.tmp.$$"
+		if : > "$_empty_wc" && chmod 600 "$_empty_wc" 2>/dev/null && mv -f "$_empty_wc" "$WPA_CONF_FILE" 2>/dev/null; then
+			return 0
+		fi
+		rm -f "$_empty_wc"
+		return 1
 	fi
 
 	case "$sec_mode" in
@@ -405,19 +419,29 @@ save_security() {
 	esac
 
 	if [ "$NO_SAVE" = "0" ] && [ "$dev_type" = "2" ] && [ -n "$essid" ]; then
-		clean_ssid=$(strip_cr_lf "$essid")
-		freq_band=$(get_param FrequencyBand)
-		case "$freq_band" in
-			0|1|2) set_proc_var "$freq_band" FrequencyBand ;;
-		esac
-		if [ -n "$clean_ssid" ]; then
-			iwconfig "$IFACE" essid -- "$clean_ssid" >/dev/null 2>&1 || true
-		fi
-		killall hostapd >/dev/null 2>&1 || true
-		sleep 2
-		if [ "${sec_mode:-0}" -gt 1 ] 2>/dev/null && [ -x "$HOSTAPD" ] && [ -f "$HOSTAPD_CONF_FILE" ]; then
-			"$HOSTAPD" -d "$HOSTAPD_CONF_FILE" >/dev/null 2>&1 &
-		fi
+		AP_NEED_RESTART=1
+		AP_RESTART_SSID=$(strip_cr_lf "$essid")
+		AP_RESTART_SEC="${sec_mode:-0}"
+	fi
+}
+
+restart_ap_hostapd() {
+	_ap_ssid="$1"
+	_ap_sec="$2"
+	freq_band=$(get_param FrequencyBand)
+	case "$freq_band" in
+		0|1|2) set_proc_var "$freq_band" FrequencyBand ;;
+	esac
+	if [ -n "$_ap_ssid" ]; then
+		iwconfig "$IFACE" essid -- "$_ap_ssid" >/dev/null 2>&1 || true
+	fi
+	killall hostapd >/dev/null 2>&1 || true
+	sleep 2
+	if [ "${_ap_sec:-0}" -gt 1 ] 2>/dev/null && [ -x "$HOSTAPD" ] && [ -f "$HOSTAPD_CONF_FILE" ]; then
+		"$HOSTAPD" "$HOSTAPD_CONF_FILE" >/dev/null 2>&1 &
+	fi
+	if [ "$(get_param NonProc_WPS_ApStatus)" = "1" ] && [ -x "${WPA_APP_DIR}/mtlk_restart_wps.sh" ]; then
+		"${WPA_APP_DIR}/mtlk_restart_wps.sh" >/dev/null 2>&1 || true
 	fi
 }
 
@@ -469,6 +493,9 @@ if [ -x /bin/config_lock.sh ]; then
 	fi
 fi
 
+AP_NEED_RESTART=0
+AP_RESTART_SSID=""
+AP_RESTART_SEC=0
 if ! save_security; then
 	logger -t init_security "save_security failed; preserving previous runtime state" 2>/dev/null || true
 	unlock_init_cfg
@@ -478,10 +505,20 @@ fi
 unconf=$(get_param unconfigured)
 if [ "$unconf" = "1" ]; then
 	logger -t init_security "unconfigured=1, clearing wpa_supplicant config" 2>/dev/null || true
-	: > "${WPA_CONF_FILE}.tmp.$$" && mv -f "${WPA_CONF_FILE}.tmp.$$" "$WPA_CONF_FILE" 2>/dev/null || true
+	_empty_wc="${WPA_CONF_FILE}.tmp.$$"
+	if : > "$_empty_wc"; then
+		chmod 600 "$_empty_wc" 2>/dev/null || true
+		mv -f "$_empty_wc" "$WPA_CONF_FILE" 2>/dev/null || rm -f "$_empty_wc"
+	else
+		rm -f "$_empty_wc"
+	fi
 fi
 
 unlock_init_cfg
+
+if [ "$AP_NEED_RESTART" = "1" ]; then
+	restart_ap_hostapd "$AP_RESTART_SSID" "$AP_RESTART_SEC"
+fi
 
 if [ "$SET_SECURITY_ONLY" = "0" ]; then
 	cb_proc="${PROC_ROOT_BASE}${WLAN_IDX}/ChannelBonding"
@@ -504,16 +541,9 @@ if [ "$SET_SECURITY_ONLY" = "0" ]; then
 		dev_type=$(get_param network_type)
 		echo "Connecting"
 		if [ "$dev_type" = "2" ]; then
-			ap_ssid=$(get_param NonProc_ESSID)
+			ap_ssid=$(strip_cr_lf "$(get_param NonProc_ESSID)")
 			sec_mode=$(get_param NonProcSecurityMode)
-			if [ -n "$ap_ssid" ]; then
-				iwconfig "$IFACE" essid -- "$(strip_cr_lf "$ap_ssid")" >/dev/null 2>&1 || true
-			fi
-			killall hostapd >/dev/null 2>&1 || true
-			sleep 2
-			if [ "${sec_mode:-0}" -gt 1 ] 2>/dev/null && [ -x "$HOSTAPD" ] && [ -f "$HOSTAPD_CONF_FILE" ]; then
-				"$HOSTAPD" -d "$HOSTAPD_CONF_FILE" >/dev/null 2>&1 &
-			fi
+			restart_ap_hostapd "$ap_ssid" "$sec_mode"
 		else
 			reactivate_sta
 		fi

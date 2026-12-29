@@ -20,12 +20,16 @@ is_valid_iface() {
 
 is_ipv4() {
     case "$1" in
+        ''|*[!0-9.]*) return 1 ;;
+        *.*.*.*.*) return 1 ;;
         [0-9]*.[0-9]*.[0-9]*.[0-9]*)
-            IFS='.' read -r _a _b _c _d <<EOF
-$1
-EOF
-            for _o in "$_a" "$_b" "$_c" "$_d"; do
-                case "$_o" in ''|*[!0-9]*) return 1 ;; esac
+            _old_ifs="$IFS"
+            IFS='.'
+            set -- $1
+            IFS="$_old_ifs"
+            [ "$#" -eq 4 ] || return 1
+            for _o in "$1" "$2" "$3" "$4"; do
+                case "$_o" in ''|0[0-9]*|*[!0-9]*) return 1 ;; esac
                 [ "$_o" -ge 0 ] && [ "$_o" -le 255 ] || return 1
             done
             return 0
@@ -40,7 +44,15 @@ stop_pidfile() {
         pid=$(cat "$pf" 2>/dev/null)
         case "$pid" in
             ''|*[!0-9]*) ;;
-            *) kill "$pid" 2>/dev/null || true ;;
+            *)
+                kill "$pid" 2>/dev/null || true
+                _wi=0
+                while [ "$_wi" -lt 10 ] && kill -0 "$pid" 2>/dev/null; do
+                    usleep 100000 2>/dev/null || sleep 1
+                    _wi=$((_wi + 1))
+                done
+                kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+                ;;
         esac
         rm -f "$pf" 2>/dev/null || true
     fi
@@ -216,8 +228,13 @@ apply_watchdog() {
 
 apply_dhcp() {
     killall udhcpd 2>/dev/null || true
+    r_mode=$(wap_conf_get_file "$JFFS/router.conf" ROUTER_MODE bridge)
+    net_type=$(wap_conf_get_newest wlan0.conf network_type 2)
     ip_cfg=$(wap_sysconf_get ip_config_method "" newest)
     dhcp_en=$(wap_sysconf_get DHCPDEnabled "" newest)
+    if [ "$r_mode" = "bridge" ] && [ "$net_type" != "2" ]; then
+        return 0
+    fi
     if [ "$dhcp_en" = "1" ] && [ "$ip_cfg" != "0" ]; then
         if ( cd /root/mtlk/etc && ./mtlk_init_dhcpd.sh ) >/dev/null 2>&1; then
             nice -n 18 udhcpd /tmp/udhcpd.conf </dev/null >/dev/null 2>&1 &
@@ -308,11 +325,16 @@ apply_router() {
 
     if [ "$R_MODE" = "bridge" ]; then
         rm -f /tmp/wan_status.conf 2>/dev/null || true
-        echo 0 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
-        ifconfig eth0 0.0.0.0 up 2>/dev/null || true
-        ifconfig wlan0 0.0.0.0 up 2>/dev/null || true
-        brctl addif br0 eth0 2>/dev/null || true
-        brctl addif br0 wlan0 2>/dev/null || true
+        if [ ! -s "$JFFS/routes.conf" ] && [ ! -s "$JFFS/vlan.conf" ]; then
+            echo 0 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
+        fi
+        br_mode=$(wap_sysconf_get BridgeMode 4 newest)
+        if [ "$br_mode" != "0" ]; then
+            ifconfig eth0 0.0.0.0 up 2>/dev/null || true
+            ifconfig wlan0 0.0.0.0 up 2>/dev/null || true
+            brctl addif br0 eth0 2>/dev/null || true
+            brctl addif br0 wlan0 2>/dev/null || true
+        fi
         apply_firewall
         ip_cfg=$(wap_sysconf_get ip_config_method "" newest)
         if [ "$ip_cfg" = "0" ]; then
@@ -327,7 +349,8 @@ apply_router() {
             br_d1=$(wap_sysconf_get DHCPDDNS1 "" newest)
             br_d2=$(wap_sysconf_get DHCPDDNS2 "" newest)
             [ -n "$br_ip" ] && [ -n "$br_mask" ] && is_ipv4 "$br_ip" && is_ipv4 "$br_mask" && ifconfig br0 "$br_ip" netmask "$br_mask" up 2>/dev/null || true
-            while route del default >/dev/null 2>&1; do :; done
+            _ri=0
+            while [ "$_ri" -lt 16 ] && route del default >/dev/null 2>&1; do _ri=$((_ri + 1)); done
             if [ -n "$br_gw" ] && [ "$br_gw" != "0.0.0.0" ] && [ "$br_gw" != "$br_ip" ] && is_ipv4 "$br_gw"; then
                 route add default gw "$br_gw" dev br0 2>/dev/null || true
             fi
@@ -358,12 +381,14 @@ apply_router() {
     host_name=$(wap_sysconf_get HostName WAP610N newest)
     ifconfig br0 "$lan_ip" netmask "$lan_mask" up 2>/dev/null || true
 
+    stop_pidfile /tmp/br0_udhcpc.pid
     # Enable IPv4 forwarding and cap conntrack budget for 32 MB RAM (aligned with /etc/sysctl.conf)
     echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
     echo 1536 > /proc/sys/net/ipv4/ip_conntrack_max 2>/dev/null || true
     echo 900 > /proc/sys/net/ipv4/netfilter/ip_conntrack_tcp_timeout_established 2>/dev/null || true
 
-    while route del default >/dev/null 2>&1; do :; done
+    _ri=0
+    while [ "$_ri" -lt 16 ] && route del default >/dev/null 2>&1; do _ri=$((_ri + 1)); done
     ifconfig "$wan_if" 0.0.0.0 up 2>/dev/null || true
     case "$WAN_MTU" in
         ''|*[!0-9]*) ;;

@@ -20,8 +20,8 @@ handle_wlan_acl() {
 
     lock_cfg
     ensure_jffs_conf wlan0.conf
-    set_conf_kv "$JFFS/wlan0.conf" AclMode "$P_MODE"
-    set_conf_kv "$JFFS/wlan0.conf" ACL "$acl_list"
+    set_conf_kv "$JFFS/wlan0.conf" AclMode "$P_MODE" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" ACL "$acl_list" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
     sync_sys_and_wlan
     unlock_cfg
 
@@ -45,15 +45,15 @@ handle_wlan_rf() {
 
     lock_cfg
     ensure_jffs_conf wlan0.conf
-    set_conf_kv "$JFFS/wlan0.conf" MaxConnections "$P_MAX_CONN"
-    set_conf_kv "$JFFS/wlan0.conf" BeaconPeriod "$P_BEACON"
-    set_conf_kv "$JFFS/wlan0.conf" DTIMPeriod "$P_DTIM"
-    set_conf_kv "$JFFS/wlan0.conf" RTSThreshold "$P_RTS"
-    set_conf_kv "$JFFS/wlan0.conf" ShortPreamble "$P_SHORT_PRE"
-    set_conf_kv "$JFFS/wlan0.conf" ShortSlotTimeOptionEnabled "$P_SHORT_SLOT"
-    set_conf_kv "$JFFS/wlan0.conf" STBC "$P_STBC"
-    set_conf_kv "$JFFS/wlan0.conf" ShortCyclicPrefix "$P_SHORT_GI"
-    set_conf_kv "$JFFS/wlan0.conf" StaKeepaliveTimeout "$P_STA_KA"
+    set_conf_kv "$JFFS/wlan0.conf" MaxConnections "$P_MAX_CONN" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" BeaconPeriod "$P_BEACON" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" DTIMPeriod "$P_DTIM" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" RTSThreshold "$P_RTS" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" ShortPreamble "$P_SHORT_PRE" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" ShortSlotTimeOptionEnabled "$P_SHORT_SLOT" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" STBC "$P_STBC" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" ShortCyclicPrefix "$P_SHORT_GI" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" StaKeepaliveTimeout "$P_STA_KA" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
     sync_sys_and_wlan
     unlock_cfg
 

@@ -16,12 +16,19 @@ if ! ln -s "$$" "$WPS_MONITOR_LOCK" 2>/dev/null; then
 			fi
 			;;
 	esac
-	if mkdir "$WPS_RECLAIM_DIR" 2>/dev/null; then
+	if ! ln -s "$$" "$WPS_RECLAIM_DIR" 2>/dev/null; then
+		_rp=$(readlink "$WPS_RECLAIM_DIR" 2>/dev/null)
+		case "$_rp" in
+			''|*[!0-9]*) rm -rf "$WPS_RECLAIM_DIR" 2>/dev/null || true ;;
+			*) kill -0 "$_rp" 2>/dev/null || rm -rf "$WPS_RECLAIM_DIR" 2>/dev/null || true ;;
+		esac
+	fi
+	if [ "$(readlink "$WPS_RECLAIM_DIR" 2>/dev/null)" = "$$" ]; then
 		CUR_PID=$(readlink "$WPS_MONITOR_LOCK" 2>/dev/null)
 		if [ -z "$CUR_PID" ] || ! kill -0 "$CUR_PID" 2>/dev/null; then
 			rm -rf "$WPS_MONITOR_LOCK" 2>/dev/null || true
 		fi
-		rmdir "$WPS_RECLAIM_DIR" 2>/dev/null || true
+		rm -f "$WPS_RECLAIM_DIR" 2>/dev/null || true
 	fi
 	ln -s "$$" "$WPS_MONITOR_LOCK" 2>/dev/null || exit 0
 fi

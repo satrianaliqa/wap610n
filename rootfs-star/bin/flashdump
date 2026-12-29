@@ -115,7 +115,15 @@ if [ "$TMP_CHECK" -eq 1 ]; then
         echo "Available /tmp space: ${AVAIL_TMP} KB (keeping 2048 KB safety margin to avoid kernel OOM panic)." >&2
         echo "Recommendation: Stream directly over SSH or use WebUI dumper:" >&2
         echo "  ssh root@192.168.1.1 \"flashdump $PART -\" > dump.bin" >&2
-        echo "  Web GUI: http://192.168.1.1/goform/dumpFirmware?type=$PART" >&2
+        case "$PART" in
+            kernel|firmware|fw) web_type="kernel" ;;
+            configfs|jffs2|config) web_type="config" ;;
+            full|all|mtd0) web_type="full" ;;
+            *) web_type="" ;;
+        esac
+        if [ -n "$web_type" ]; then
+            echo "  Web GUI: http://192.168.1.1/goform/dumpFirmware?type=$web_type" >&2
+        fi
         exit 1
     fi
 fi

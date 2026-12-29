@@ -100,7 +100,9 @@ get_parameter() {
 }
 
 get_auto_ap() {
-    get_parameter auto_network_type
+    _val=$(get_parameter auto_network_type)
+    [ -n "$_val" ] || _val="0"
+    printf '%s' "$_val"
 }
 
 get_ip_config() {
@@ -265,10 +267,14 @@ config_nic() {
 
     if [ -e /sbin/resolvconf ]; then
         log "using /sbin/resolvconf"
-        printf '%s' "$_R" | resolvconf -a "${_iface}.udhcpc" >/dev/null 2>&1 || true
-    else
+        [ -n "$_R" ] && printf '%s' "$_R" | resolvconf -a "${_iface}.udhcpc" >/dev/null 2>&1 || true
+    elif [ -n "$_R" ]; then
         log "writing $RESOLV_CONF"
-        printf '%s' "$_R" > "$RESOLV_CONF" 2>/dev/null || true
+        printf '%s' "$_R" > "${RESOLV_CONF}.tmp.$$" 2>/dev/null && \
+        chmod 644 "${RESOLV_CONF}.tmp.$$" 2>/dev/null && \
+        mv -f "${RESOLV_CONF}.tmp.$$" "$RESOLV_CONF" 2>/dev/null || rm -f "${RESOLV_CONF}.tmp.$$"
+    else
+        log "no valid DNS servers provided; keeping existing $RESOLV_CONF"
     fi
 
     update_web_ip "$_ip_addr"
@@ -375,7 +381,11 @@ done
 # Kill udhcpc (DHCP client)
 if [ "$action" = "kill" ]; then
     printf '0\n' > /tmp/dhcp_client_retry_count 2>/dev/null || true
-    killall udhcpc >/dev/null 2>&1 || true
+    if [ -f /tmp/br0_udhcpc.pid ]; then
+        _bp=$(cat /tmp/br0_udhcpc.pid 2>/dev/null)
+        case "$_bp" in ''|*[!0-9]*) ;; *) kill "$_bp" >/dev/null 2>&1 || true ;; esac
+        rm -f /tmp/br0_udhcpc.pid
+    fi
     exit_function
 fi
 
@@ -408,7 +418,11 @@ if [ "$action" = "startup" ]; then
             auto_ap_turn_off
         fi
     else
-        killall udhcpc >/dev/null 2>&1 || true
+        if [ -f /tmp/br0_udhcpc.pid ]; then
+            _bp=$(cat /tmp/br0_udhcpc.pid 2>/dev/null)
+            case "$_bp" in ''|*[!0-9]*) ;; *) kill "$_bp" >/dev/null 2>&1 || true ;; esac
+            rm -f /tmp/br0_udhcpc.pid
+        fi
         log "Starting udhcpc daemon on br0"
         hostName=""
         if [ -r /etc/hostname ]; then
@@ -424,9 +438,9 @@ if [ "$action" = "startup" ]; then
             _dhcp_script="$WEB_COMBINED_DIR/etc/udhcpc/dhcp.tcl"
         fi
         if [ -n "$hostName" ]; then
-            udhcpc -i br0 -H "$hostName" -s "$_dhcp_script" -b </dev/null >/dev/null 2>&1 &
+            udhcpc -i br0 -p /tmp/br0_udhcpc.pid -H "$hostName" -s "$_dhcp_script" -b </dev/null >/dev/null 2>&1 &
         else
-            udhcpc -i br0 -s "$_dhcp_script" -b </dev/null >/dev/null 2>&1 &
+            udhcpc -i br0 -p /tmp/br0_udhcpc.pid -s "$_dhcp_script" -b </dev/null >/dev/null 2>&1 &
         fi
         log "After starting udhcpc daemon"
     fi
@@ -442,7 +456,7 @@ if [ "$action" = "ok" ]; then
     auto_ap=$(get_auto_ap)
     log "current IP:$currentip / new IP:$newip / auto_ap: $auto_ap "
 
-    if [ "$auto_ap" = "0" ]; then
+    if [ "$auto_ap" != "1" ]; then
         if [ "$newip" != "$currentip" ]; then
             log "configuring nic to new IP:$newip"
             if [ -n "$ip" ]; then
@@ -516,6 +530,7 @@ if [ "$action" = "fail" ]; then
     # On failure, do not replace IP if it was already set
     if [ -n "$currentip" ] && [ "$currentip" != "0.0.0.0" ]; then
         log "DHCP failed. Keeping current IP: $currentip"
+        rm -f /var/webCommit 2>/dev/null || true
         exit_function
     fi
 

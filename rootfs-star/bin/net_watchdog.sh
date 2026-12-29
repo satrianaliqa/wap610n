@@ -57,13 +57,23 @@ read_conf() {
 
 SLEEP_PID=""
 echo $$ > "$PID_FILE"
-trap '[ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null || true; rm -f "$PID_FILE" 2>/dev/null || true; exit 0' 0 1 2 15
+cleanup_wd() {
+    [ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null || true
+    if [ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ]; then
+        rm -f "$PID_FILE" 2>/dev/null || true
+    fi
+    exit 0
+}
+trap 'cleanup_wd' 0 1 2 15
 
 # Boot grace period: never probe until uptime >= 90s to avoid false failure / boot loops
 while :; do
     up_sec=$(awk '{printf "%d", $1}' /proc/uptime 2>/dev/null || echo 100)
     [ "$up_sec" -ge 90 ] 2>/dev/null && break
-    sleep 15
+    sleep 15 &
+    SLEEP_PID=$!
+    wait "$SLEEP_PID" 2>/dev/null || true
+    SLEEP_PID=""
 done
 
 fail_count=0
@@ -99,11 +109,21 @@ while :; do
                     append_log "Reboot suppressed (uptime ${up_sec}s < 180s)"
                 fi
             else
-                append_log "Max failures reached ($fail_count); recovering DHCP and wlan0"
-                killall -USR1 udhcpc 2>/dev/null || true
-                ifconfig wlan0 down 2>/dev/null || true
-                sleep 2
-                ifconfig wlan0 up 2>/dev/null || true
+                _rm="bridge"
+                [ -r /mnt/jffs2/router.conf ] && _rm=$(awk -F '=' '$1=="ROUTER_MODE"{gsub(/[ \t\r]/,"",$2);print $2}' /mnt/jffs2/router.conf 2>/dev/null | tail -n 1)
+                if [ "$_rm" = "router" ]; then
+                    append_log "Max failures reached ($fail_count); recovering DHCP and WAN eth0"
+                    killall -USR1 udhcpc 2>/dev/null || true
+                    ifconfig eth0 down 2>/dev/null || true
+                    sleep 2
+                    ifconfig eth0 up 2>/dev/null || true
+                else
+                    append_log "Max failures reached ($fail_count); recovering DHCP and wlan0"
+                    killall -USR1 udhcpc 2>/dev/null || true
+                    ifconfig wlan0 down 2>/dev/null || true
+                    sleep 2
+                    ifconfig wlan0 up 2>/dev/null || true
+                fi
                 fail_count=0
             fi
         fi

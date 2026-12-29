@@ -86,8 +86,12 @@ kill_pidfile() {
 				;;
 			*)
 				kill "$pid" 2>/dev/null || true
-				sleep 1
-				kill -9 "$pid" 2>/dev/null || true
+				_wi=0
+				while [ "$_wi" -lt 10 ] && kill -0 "$pid" 2>/dev/null; do
+					usleep 100000 2>/dev/null || sleep 1
+					_wi=$((_wi + 1))
+				done
+				kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
 				;;
 		esac
 		rm -f "$pf" 2>/dev/null || true
@@ -95,35 +99,29 @@ kill_pidfile() {
 }
 
 release_lock() {
-	rm -f "$LOCK_DIR/pid" 2>/dev/null || true
-	rmdir "$LOCK_DIR" 2>/dev/null || true
+	rm -f "$LOCK_DIR" 2>/dev/null || true
 }
 
 acquire_lock() {
 	tries=0
-	while ! mkdir "$LOCK_DIR" 2>/dev/null; do
-		if [ -f "$LOCK_DIR/pid" ]; then
-			lpid=$(cat "$LOCK_DIR/pid" 2>/dev/null)
-			case "$lpid" in
-				""|*[!0-9]*)
-					rm -f "$LOCK_DIR/pid" 2>/dev/null || true
-					rmdir "$LOCK_DIR" 2>/dev/null || true
+	while ! ln -s "$$" "$LOCK_DIR" 2>/dev/null; do
+		lpid=$(readlink "$LOCK_DIR" 2>/dev/null)
+		case "$lpid" in
+			""|*[!0-9]*)
+				rm -rf "$LOCK_DIR" 2>/dev/null || true
+				continue
+				;;
+			*)
+				if ! kill -0 "$lpid" 2>/dev/null; then
+					rm -f "$LOCK_DIR" 2>/dev/null || true
 					continue
-					;;
-				*)
-					if ! kill -0 "$lpid" 2>/dev/null; then
-						rm -f "$LOCK_DIR/pid" 2>/dev/null || true
-						rmdir "$LOCK_DIR" 2>/dev/null || true
-						continue
-					fi
-					;;
-			esac
-		fi
+				fi
+				;;
+		esac
 		tries=$((tries + 1))
 		[ "$tries" -ge 10 ] && return 1
 		sleep 1
 	done
-	echo "$$" > "$LOCK_DIR/pid" 2>/dev/null || true
 	trap 'release_lock' 0
 	trap 'release_lock; exit 130' 1 2 15
 	return 0
@@ -173,6 +171,11 @@ do_run() {
 		   ! is_valid_server "$SSHJ_SERVER" || ! is_valid_port "$SSHJ_PORT"; then
 			break
 		fi
+		# Cap log size on 8MB tmpfs
+		if [ -f "$LOG_FILE" ]; then
+			_lsz=$(wc -c < "$LOG_FILE" 2>/dev/null | tr -d ' \t\r\n')
+			case "$_lsz" in ''|*[!0-9]*) ;; *) [ "$_lsz" -gt 16384 ] && : > "$LOG_FILE" ;; esac
+		fi
 		SSH_OPT=""
 		if ! grep -q "^${SSHJ_SERVER} " /root/.ssh/known_hosts 2>/dev/null; then
 			SSH_OPT="-y"
@@ -182,6 +185,22 @@ do_run() {
 			"${SSHJ_USER}@${SSHJ_SERVER}" </dev/null >"$LOG_FILE" 2>&1 &
 		SSH_PID=$!
 		echo "$SSH_PID" > "$SSH_PID_FILE"
+		# Persist newly learned TOFU host key so subsequent reboots drop blind -y
+		if [ "$SSH_OPT" = "-y" ]; then
+			(
+				sleep 10
+				if grep -qF "${SSHJ_SERVER} " /root/.ssh/known_hosts 2>/dev/null && \
+				   ! cmp -s /root/.ssh/known_hosts "$KNOWN_HOSTS_PERSIST" 2>/dev/null; then
+					if [ -x /bin/config_lock.sh ] && /bin/config_lock.sh $$ >/dev/null 2>&1; then
+						mkdir -p /mnt/jffs2/dropbear 2>/dev/null || true
+						cp -f /root/.ssh/known_hosts "$KNOWN_HOSTS_PERSIST" 2>/dev/null || true
+						chmod 600 "$KNOWN_HOSTS_PERSIST" 2>/dev/null || true
+						/bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+						[ -x /bin/config_save.sh ] && /bin/config_save.sh </dev/null >/dev/null 2>&1 &
+					fi
+				fi
+			) </dev/null >/dev/null 2>&1 &
+		fi
 		wait "$SSH_PID" 2>/dev/null || true
 		SSH_PID=""
 		rm -f "$SSH_PID_FILE" 2>/dev/null || true

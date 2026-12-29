@@ -282,7 +282,8 @@ NC_OPTS=""
 [ -n "$TIMEOUT" ] && NC_OPTS="-w $TIMEOUT"
 
 RESP_TMP="/tmp/curl_resp.$$"
-trap 'rm -f "$RESP_TMP"' EXIT HUP INT TERM
+trap 'rm -f "$RESP_TMP"' 0
+trap 'rm -f "$RESP_TMP"; exit 130' 1 2 15
 
 parse_url() {
     url_no_proto="${URL#http://}"
@@ -417,6 +418,7 @@ while :; do
             [ "$SILENT" -eq 0 ] && echo "curl: maximum ($max_hops) redirects followed" >&2
             exit 47
         fi
+        prev_hostport="$hostport"
         hop=$((hop + 1))
         case "$loc" in
             https://*)
@@ -438,6 +440,13 @@ while :; do
                 URL="http://${hostport}${base_dir}/${loc}"
                 ;;
         esac
+        new_hp="${URL#http://}"
+        new_hp="${new_hp%%/*}"
+        new_hp="${new_hp%%\?*}"
+        new_hp="${new_hp##*@}"
+        if [ "$(printf '%s' "$new_hp" | tr 'A-Z' 'a-z')" != "$(printf '%s' "$prev_hostport" | tr 'A-Z' 'a-z')" ]; then
+            AUTH_HDR=""
+        fi
         if [ "$status_code" -eq 301 ] || [ "$status_code" -eq 302 ] || [ "$status_code" -eq 303 ]; then
             if [ "$METHOD" != "HEAD" ] && [ "$METHOD" != "GET" ]; then
                 METHOD="GET"

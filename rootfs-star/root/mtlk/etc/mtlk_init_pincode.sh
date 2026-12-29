@@ -17,10 +17,24 @@ then
 		newPinCode=12345670
 	fi
 	
-	grep -v "^NonProc_WPS_DevicePIN" /tmp/wlan0.conf > /tmp/tmpwlan.conf
-	echo "NonProc_WPS_DevicePIN = $newPinCode" >> /tmp/tmpwlan.conf
-	mv /tmp/tmpwlan.conf "$CONFIGS_PATH/wlan0.conf"
-	cp "$CONFIGS_PATH/wlan0.conf" /tmp/wlan0.conf
+	_pin_locked=0
+	if [ -x /bin/config_lock.sh ] && /bin/config_lock.sh $$ >/dev/null 2>&1; then
+		_pin_locked=1
+	fi
+	if [ -x /bin/config_lock.sh ] && [ "$_pin_locked" = "0" ]; then
+		echo "make_device_pin:Could not acquire config lock, aborting."
+		return
+	fi
+	_tmpwlan="/tmp/tmpwlan.conf.$$"
+	grep -v "^NonProc_WPS_DevicePIN" /tmp/wlan0.conf > "$_tmpwlan"
+	echo "NonProc_WPS_DevicePIN = $newPinCode" >> "$_tmpwlan"
+	chmod 600 "$_tmpwlan" 2>/dev/null || true
+	mv -f "$_tmpwlan" "$CONFIGS_PATH/wlan0.conf"
+	cp -p "$CONFIGS_PATH/wlan0.conf" /tmp/wlan0.conf
+	chmod 600 /tmp/wlan0.conf 2>/dev/null || true
+	if [ "$_pin_locked" = "1" ] && [ -x /bin/config_unlock.sh ]; then
+		/bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+	fi
 	
 	# Files will be saved only once in init process, Flag will down by the mtlk_init.sh
 	echo 1 > /tmp/NeedSave.txt		

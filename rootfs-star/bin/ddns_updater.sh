@@ -116,7 +116,9 @@ run_once() {
         if [ "$PROVIDER" = "duckdns" ]; then
             w_url="http://www.duckdns.org/update?domains=${HOSTNAME}&token=${TOKEN}&ip="
         elif [ -n "$auth" ] && [ "${url#http://}" != "$url" ]; then
-            w_url="http://${USERNAME}:${PASSWORD}@${url#http://}"
+            _eu=$(printf '%s' "$USERNAME" | awk '{gsub(/%/,"%25");gsub(/@/,"%40");gsub(/:/,"%3A");gsub(/\//,"%2F");gsub(/ /,"%20");printf "%s",$0}')
+            _ep=$(printf '%s' "$PASSWORD" | awk '{gsub(/%/,"%25");gsub(/@/,"%40");gsub(/:/,"%3A");gsub(/\//,"%2F");gsub(/ /,"%20");printf "%s",$0}')
+            w_url="http://${_eu}:${_ep}@${url#http://}"
         fi
         w_out="/tmp/ddns.wget.$$"
         : > "$w_out"
@@ -154,12 +156,22 @@ fi
 
 SLEEP_PID=""
 echo $$ > "$PID_FILE"
-trap '[ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null || true; rm -f "$PID_FILE" 2>/dev/null || true; exit 0' 0 1 2 15
+cleanup_ddns() {
+    [ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null || true
+    if [ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ]; then
+        rm -f "$PID_FILE" 2>/dev/null || true
+    fi
+    exit 0
+}
+trap 'cleanup_ddns' 0 1 2 15
 
-# Wait briefly after boot for bridge/DHCP readiness
+# Wait briefly after boot for bridge/DHCP readiness (interruptible)
 up_sec=$(awk '{printf "%d", $1}' /proc/uptime 2>/dev/null || echo 100)
 if [ "$up_sec" -lt 25 ] 2>/dev/null; then
-    sleep 15
+    sleep 15 &
+    SLEEP_PID=$!
+    wait "$SLEEP_PID" 2>/dev/null || true
+    SLEEP_PID=""
 fi
 
 while :; do

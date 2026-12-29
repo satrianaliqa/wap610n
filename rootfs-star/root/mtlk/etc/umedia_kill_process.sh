@@ -9,7 +9,7 @@ fi
 attempt=0
 while [ $attempt -lt 10 ]; do
 	# Skip self and zombie ('Z') processes which cannot be killed by SIGKILL
-	A=`ps | grep -F "$TARGET" | grep -v grep | grep -v umedia_kill_process.sh | awk -v self=$$ '$1 != self && substr($4, 1, 1) != "Z" {print $1}'`
+	A=`ps | grep -F "$TARGET" | grep -v grep | grep -v umedia_kill_process.sh | awk -v self=$$ '$1 != self && $3 !~ /^Z/ && $4 !~ /^Z/ {print $1}'`
 	if [ -z "$A" ]; then
 		exit 0
 	fi

@@ -7,18 +7,21 @@ lines_to_json_array() {
         printf '[]'
         return 0
     fi
-    tr -d '\001-\010\013\014\016-\037\177' < "$f" 2>/dev/null | awk '
+    # BusyBox 1.8.1 tr misparses octal ranges as literal '-'; strip control chars in awk.
+    awk '
     BEGIN { printf "["; first = 1 }
     /^[ \t]*($|#)/ { next }
     {
+        gsub(/[\001-\010\013\014\016-\037\177]/, "")
         gsub(/\r/, "")
         gsub(/\\/, "\\\\")
         gsub(/"/, "\\\"")
+        gsub(/\t/, "\\t")
         if (!first) printf ","
         first = 0
         printf "\"%s\"", $0
     }
-    END { printf "]" }' 2>/dev/null || printf '[]'
+    END { printf "]" }' "$f" 2>/dev/null || printf '[]'
 }
 
 active_leases_json() {
@@ -88,7 +91,7 @@ emit_state_json() {
         done < "$JFFS/qos.conf"
     fi
 
-    dd_en="0"; dd_pv="duckdns"; dd_hn=""; dd_un=""; dd_pw=""; dd_tk=""; dd_cu=""; dd_iv="600"
+    dd_en="0"; dd_pv="noip"; dd_hn=""; dd_un=""; dd_pw=""; dd_tk=""; dd_cu=""; dd_iv="600"
     if [ -r "$JFFS/ddns.conf" ]; then
         while IFS='=' read -r _k _v || [ -n "$_k" ]; do
             _wap_trim_into "$_v"; _v="$_WAP_T"
@@ -107,7 +110,7 @@ emit_state_json() {
     dd_has_pw=0; [ -n "$dd_pw" ] && dd_has_pw=1
     dd_has_tk=0; [ -n "$dd_tk" ] && dd_has_tk=1
     dd_run=0; is_pidfile_alive /tmp/ddns_updater.pid && dd_run=1
-    [ "$dd_run" = "0" ] && ps 2>/dev/null | grep -q '[d]dns_updater\.sh' && dd_run=1
+    [ "$dd_run" = "0" ] && ps ww 2>/dev/null | grep -q '[d]dns_updater\.sh' && dd_run=1
     dd_st=$(cat /tmp/ddns.status 2>/dev/null || echo "")
 
     wd_en="0"; wd_tg="1.1.1.1"; wd_iv="60"; wd_mf="5"; wd_ac="recover"
@@ -124,7 +127,7 @@ emit_state_json() {
         done < "$JFFS/watchdog.conf"
     fi
     wd_run=0; is_pidfile_alive /tmp/net_watchdog.pid && wd_run=1
-    [ "$wd_run" = "0" ] && ps 2>/dev/null | grep -q '[n]et_watchdog\.sh' && wd_run=1
+    [ "$wd_run" = "0" ] && ps ww 2>/dev/null | grep -q '[n]et_watchdog\.sh' && wd_run=1
     wd_log=$(cat /tmp/watchdog.log 2>/dev/null || echo "")
 
     tz_val=$(head -n 1 /etc/TZ 2>/dev/null | tr -d ' \t\r\n')
@@ -252,8 +255,31 @@ emit_state_json() {
         "$(jstr "$wd_en")" "$(jstr "$wd_tg")" \
         "$(jstr "$wd_iv")" "$(jstr "$wd_mf")" \
         "$(jstr "$wd_ac")" "$wd_run" "$(jstr "$wd_log")"
-    printf '"system":{"tz":"%s","now":"%s","timesync_log":"%s","led_night":"%s","has_vlan_mod":%s,"ssh_keys":"%s","rc_local":"%s"}}\n' \
+    jffs_used_kb=0; jffs_total_kb=0; jffs_pct=0
+    if _df=$(df -k "$JFFS" 2>/dev/null | awk 'NR==2{print $2, $3, $5}'); then
+        set -- $_df
+        jffs_total_kb="${1:-0}"
+        jffs_used_kb="${2:-0}"
+        jffs_pct="${3%%%}"
+    fi
+    flash_save_err=""
+    [ -s /tmp/config_save.err ] && flash_save_err=$(head -n 1 /tmp/config_save.err 2>/dev/null || echo "")
+    rem_ssh=$(get_conf sys.conf SSH_Enabled 1)
+    rem_telnet=$(get_conf sys.conf Telnet_Enabled 0)
+    rem_wmgmt=$(get_conf sys.conf WirelessMgmtEnabled 1)
+    rem_upnp=$(get_conf sys.conf UPnP_Enabled 0)
+    rem_sshj=$(get_conf sys.conf SSHJ_Enabled 0)
+    rem_sshj_u=$(get_conf sys.conf SSHJ_User "")
+    rem_sshj_h=$(get_conf sys.conf SSHJ_Host wap610n)
+    printf '"system":{"tz":"%s","now":"%s","timesync_log":"%s","led_night":"%s","has_vlan_mod":%s,"ssh_keys":"%s","rc_local":"%s","jffs_used_kb":%s,"jffs_total_kb":%s,"jffs_pct":%s,"flash_save_err":"%s"},' \
         "$(jstr "$tz_val")" "$(jstr "$now_str")" \
         "$(jstr "$ts_log")" "$(jstr "$led_night")" \
-        "$has_vlan" "$(jstr "$ssh_keys")" "$(jstr "$rc_local")"
+        "$has_vlan" "$(jstr "$ssh_keys")" "$(jstr "$rc_local")" \
+        "${jffs_used_kb:-0}" "${jffs_total_kb:-0}" "${jffs_pct:-0}" \
+        "$(jstr "$flash_save_err")"
+    printf '"remote":{"ssh_enabled":"%s","telnet_enabled":"%s","wireless_mgmt":"%s","upnp_enabled":"%s","sshj_enabled":"%s","sshj_user":"%s","sshj_host":"%s"}}\n' \
+        "$(jstr "$rem_ssh")" "$(jstr "$rem_telnet")" \
+        "$(jstr "$rem_wmgmt")" "$(jstr "$rem_upnp")" \
+        "$(jstr "$rem_sshj")" "$(jstr "$rem_sshj_u")" \
+        "$(jstr "$rem_sshj_h")"
 }

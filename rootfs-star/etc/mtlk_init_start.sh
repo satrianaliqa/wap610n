@@ -12,7 +12,7 @@ if [ -x /bin/router_apply.sh ]; then
 	/bin/router_apply.sh tz >/dev/null 2>&1 || true
 fi
 
-TELNET_EN=$(wap_sysconf_get Telnet_Enabled 1)
+TELNET_EN=$(wap_sysconf_get Telnet_Enabled 0)
 SSH_EN=$(wap_sysconf_get SSH_Enabled 1)
 
 # 1. Start Telnet daemon with root shell FIRST (Port 23) if enabled
@@ -36,9 +36,18 @@ if [ -x /usr/sbin/dropbear ] && [ -d /tmp ]; then
 				elif [ ! -f "/etc/dropbear/$keyname" ] && [ -x /usr/bin/dropbearkey ]; then
 					/usr/bin/dropbearkey -t ed25519 -f "/etc/dropbear/$keyname" >/dev/null 2>&1 || true
 					if [ -f "/etc/dropbear/$keyname" ] && [ -d /mnt/jffs2/dropbear ]; then
-						if cp -f "/etc/dropbear/$keyname" "/mnt/jffs2/dropbear/$keyname" 2>/dev/null; then
-							chmod 600 "/mnt/jffs2/dropbear/$keyname" 2>/dev/null || true
-							HOSTKEY_GENERATED=1
+						_db_locked=0
+						if [ -x /bin/config_lock.sh ] && /bin/config_lock.sh $$ >/dev/null 2>&1; then
+							_db_locked=1
+						fi
+						if [ ! -x /bin/config_lock.sh ] || [ "$_db_locked" = "1" ]; then
+							if cp -f "/etc/dropbear/$keyname" "/mnt/jffs2/dropbear/$keyname" 2>/dev/null; then
+								chmod 600 "/mnt/jffs2/dropbear/$keyname" 2>/dev/null || true
+								HOSTKEY_GENERATED=1
+							fi
+							if [ "$_db_locked" = "1" ] && [ -x /bin/config_unlock.sh ]; then
+								/bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+							fi
 						fi
 					fi
 				fi

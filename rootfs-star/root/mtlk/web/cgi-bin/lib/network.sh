@@ -25,6 +25,11 @@ handle_opmode() {
     unlock_cfg
     need_reboot=0
     [ "$P_NET_TYPE" != "$cur_nt" ] && need_reboot=1
+    rm_cur=$(get_kv_file "$JFFS/router.conf" ROUTER_MODE bridge)
+    if [ "$rm_cur" = "bridge" ] && [ "$P_NET_TYPE" = "0" ]; then
+        set_conf_kv "$JFFS/sys.conf" DHCPDEnabled "0" || true
+        set_conf_kv "$JFFS/wlan0.conf" DHCPDEnabled "0" || true
+    fi
     iw_bm="$P_BR_MODE"
     [ "$iw_bm" = "4" ] && iw_bm="0"
     [ "$need_reboot" = "0" ] && iwpriv wlan0 s_BridgeMode "$iw_bm" >/dev/null 2>&1 || true
@@ -49,19 +54,8 @@ handle_quick_setup() {
         [ ${#P_PSK} -ge 8 ] && [ ${#P_PSK} -le 64 ] || json_error "Passphrase must be 8-64 characters"
     fi
     [ "$P_IPCFG" = "0" ] || [ "$P_IPCFG" = "1" ] || json_error "Invalid IP config method"
-    if [ "$P_IPCFG" = "1" ]; then
-        is_ipv4 "$P_IP" || json_error "Invalid Bridge IPv4 address"
-        is_netmask "$P_SUBNET" || json_error "Invalid Subnet Mask"
-        [ -n "$P_GW" ] && { is_ipv4 "$P_GW" || json_error "Invalid Gateway IPv4"; }
-    fi
-    [ "$P_ENABLED" = "1" ] || P_ENABLED="0"
-    [ "$P_IPCFG" = "0" ] && P_ENABLED="0"
-
     [ -n "$P_RMODE" ] || P_RMODE="bridge"
     case "$P_RMODE" in bridge|router|wisp) ;; *) json_error "Invalid router_mode" ;; esac
-    if [ "$P_RMODE" = "bridge" ] && [ "$P_NET_TYPE" = "0" ]; then
-        P_ENABLED="0"
-    fi
     if [ "$P_RMODE" != "bridge" ]; then
         P_IPCFG="1"
         P_BR_MODE="4"
@@ -72,6 +66,16 @@ handle_quick_setup() {
             is_netmask "$P_WMASK" || json_error "Invalid WAN Subnet Mask"
             [ -n "$P_WGW" ] && { is_ipv4 "$P_WGW" || json_error "Invalid WAN Gateway"; }
         fi
+    fi
+    if [ "$P_IPCFG" = "1" ]; then
+        is_ipv4 "$P_IP" || json_error "Invalid Bridge IPv4 address"
+        is_netmask "$P_SUBNET" || json_error "Invalid Subnet Mask"
+        [ -n "$P_GW" ] && { is_ipv4 "$P_GW" || json_error "Invalid Gateway IPv4"; }
+    fi
+    [ "$P_ENABLED" = "1" ] || P_ENABLED="0"
+    [ "$P_IPCFG" = "0" ] && P_ENABLED="0"
+    if [ "$P_RMODE" = "bridge" ] && [ "$P_NET_TYPE" = "0" ]; then
+        P_ENABLED="0"
     fi
 
     cur_nt=$(get_conf wlan0.conf network_type 2)
@@ -92,26 +96,26 @@ handle_quick_setup() {
     write_router_conf "$P_RMODE" "${P_WPROTO:-dhcp}" "$P_WIP" "${P_WMASK:-255.255.255.0}" "$P_WGW" "$cur_wd1" "$cur_wd2" "$cur_mtu" "$cur_spi" "$cur_ping" "$cur_mgmt" "$cur_ssh" "$cur_mss" "$cur_dmz" || { unlock_cfg; json_error "Failed saving router configuration"; }
     ensure_jffs_conf sys.conf
     ensure_jffs_conf wlan0.conf
-    set_conf_kv "$JFFS/sys.conf" BridgeMode "$P_BR_MODE"
-    set_conf_kv "$JFFS/sys.conf" ip_config_method "$P_IPCFG"
-    set_conf_kv "$JFFS/sys.conf" DHCPDEnabled "$P_ENABLED"
-    set_conf_kv "$JFFS/wlan0.conf" network_type "$P_NET_TYPE"
-    set_conf_kv "$JFFS/wlan0.conf" BridgeMode "$P_BR_MODE"
-    set_conf_kv "$JFFS/wlan0.conf" ip_config_method "$P_IPCFG"
-    set_conf_kv "$JFFS/wlan0.conf" DHCPDEnabled "$P_ENABLED"
-    set_conf_kv "$JFFS/wlan0.conf" FrequencyBand "$P_BAND"
-    set_conf_kv "$JFFS/wlan0.conf" NetworkMode "$net_mode"
-    set_conf_kv "$JFFS/wlan0.conf" NonProc_ESSID "$P_ESSID"
-    set_conf_kv "$JFFS/wlan0.conf" Wildcard_ESSID "$P_ESSID"
+    set_conf_kv "$JFFS/sys.conf" BridgeMode "$P_BR_MODE" || { unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/sys.conf" ip_config_method "$P_IPCFG" || { unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/sys.conf" DHCPDEnabled "$P_ENABLED" || { unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" network_type "$P_NET_TYPE" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" BridgeMode "$P_BR_MODE" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" ip_config_method "$P_IPCFG" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" DHCPDEnabled "$P_ENABLED" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" FrequencyBand "$P_BAND" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" NetworkMode "$net_mode" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" NonProc_ESSID "$P_ESSID" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" Wildcard_ESSID "$P_ESSID" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
     if [ "$P_SEC" != "keep" ]; then
-        set_conf_kv "$JFFS/wlan0.conf" NonProcSecurityMode "$P_SEC"
+        set_conf_kv "$JFFS/wlan0.conf" NonProcSecurityMode "$P_SEC" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
         if [ "$P_SEC" = "3" ]; then
-            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Mode "2"
-            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Encapsulation "1"
-            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_PSK "$P_PSK"
+            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Mode "2" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_Encapsulation "1" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
+            set_conf_kv "$JFFS/wlan0.conf" NonProc_WPA_Personal_PSK "$P_PSK" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
         fi
     fi
-    set_conf_kv "$JFFS/wlan0.conf" unconfigured "0"
+    set_conf_kv "$JFFS/wlan0.conf" unconfigured "0" || { unlock_cfg; json_error "Failed saving wlan0.conf"; }
     if [ "$P_IPCFG" = "1" ]; then
         set_conf_kv "$JFFS/sys.conf" ip_lan "$P_IP"
         set_conf_kv "$JFFS/sys.conf" subnet_lan "$P_SUBNET"
@@ -130,6 +134,11 @@ handle_quick_setup() {
 
     need_reboot=0
     [ "$P_NET_TYPE" != "$cur_nt" ] && need_reboot=1
+    rm_cur=$(get_kv_file "$JFFS/router.conf" ROUTER_MODE bridge)
+    if [ "$rm_cur" = "bridge" ] && [ "$P_NET_TYPE" = "0" ]; then
+        set_conf_kv "$JFFS/sys.conf" DHCPDEnabled "0" || true
+        set_conf_kv "$JFFS/wlan0.conf" DHCPDEnabled "0" || true
+    fi
     if [ "$need_reboot" = "1" ]; then
         [ -x /bin/config_save.sh ] && /bin/config_save.sh >/dev/null 2>&1 || true
         ( sleep 2; sync; /sbin/reboot ) </dev/null >/dev/null 2>&1 &
@@ -143,7 +152,8 @@ handle_quick_setup() {
                 killall udhcpc 2>/dev/null || true
                 ifconfig br0 "$P_IP" netmask "$P_SUBNET" 2>/dev/null || true
                 if [ -n "$P_GW" ] && [ "$P_GW" != "$P_IP" ] && [ "$P_GW" != "0.0.0.0" ]; then
-                    while route del default >/dev/null 2>&1; do :; done
+                    _ri=0
+                    while [ "$_ri" -lt 16 ] && route del default >/dev/null 2>&1; do _ri=$((_ri + 1)); done
                     route add default gw "$P_GW" dev br0 >/dev/null 2>&1 || true
                 fi
                 /bin/router_apply.sh dhcp >/dev/null 2>&1 || true
@@ -350,14 +360,15 @@ EOF
     lock_cfg
     ensure_jffs_conf sys.conf
     ensure_jffs_conf wlan0.conf
-    set_conf_kv "$JFFS/sys.conf" DHCPDEnabled "$P_ENABLED"
-    set_conf_kv "$JFFS/sys.conf" DHCPDStartAddress "$P_START"
-    set_conf_kv "$JFFS/sys.conf" DHCPDEndAddress "$P_END"
-    set_conf_kv "$JFFS/sys.conf" DHCPDSubnet "$P_SUBNET"
-    set_conf_kv "$JFFS/sys.conf" DHCPDLeaseTime "$P_LEASE"
-    set_conf_kv "$JFFS/sys.conf" DHCPDDomain "$P_DOMAIN"
-    set_conf_kv "$JFFS/sys.conf" DHCPDDNS1 "${P_DNS1:-1.1.1.1}"
-    set_conf_kv "$JFFS/sys.conf" DHCPDDNS2 "${P_DNS2:-8.8.8.8}"
+    set_conf_kv "$JFFS/sys.conf" DHCPDEnabled "$P_ENABLED" || { rm -f "$tmp_sl"; unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/wlan0.conf" DHCPDEnabled "$P_ENABLED" || { rm -f "$tmp_sl"; unlock_cfg; json_error "Failed saving wlan0.conf"; }
+    set_conf_kv "$JFFS/sys.conf" DHCPDStartAddress "$P_START" || { rm -f "$tmp_sl"; unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/sys.conf" DHCPDEndAddress "$P_END" || { rm -f "$tmp_sl"; unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/sys.conf" DHCPDSubnet "$P_SUBNET" || { rm -f "$tmp_sl"; unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/sys.conf" DHCPDLeaseTime "$P_LEASE" || { rm -f "$tmp_sl"; unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/sys.conf" DHCPDDomain "$P_DOMAIN" || { rm -f "$tmp_sl"; unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/sys.conf" DHCPDDNS1 "${P_DNS1:-1.1.1.1}" || { rm -f "$tmp_sl"; unlock_cfg; json_error "Failed saving sys.conf"; }
+    set_conf_kv "$JFFS/sys.conf" DHCPDDNS2 "${P_DNS2:-8.8.8.8}" || { rm -f "$tmp_sl"; unlock_cfg; json_error "Failed saving sys.conf"; }
     chmod 600 "$tmp_sl" 2>/dev/null || true
     if ! mv -f "$tmp_sl" "$JFFS/dhcp_static.conf" 2>/dev/null; then
         rm -f "$tmp_sl"

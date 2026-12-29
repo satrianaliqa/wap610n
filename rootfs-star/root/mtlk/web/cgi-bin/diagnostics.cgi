@@ -3,13 +3,12 @@
 set -f
 [ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 
-# Retrieve admin password from system configuration (/mnt/jffs2 first)
-ADMIN_PASS=$(wap_admin_pass)
-
 # Authenticate request fail-closed
 if [ -n "$HTTP_AUTHORIZATION" ]; then
+    ADMIN_USER=$(wap_admin_user)
+    ADMIN_PASS=$(wap_admin_pass)
     AUTH_IN=$(printf '%s' "$HTTP_AUTHORIZATION" | sed 's/^[Bb]asic //')
-    EXPECTED_AUTH=$(printf '%s' "admin:$ADMIN_PASS" | uuencode -m - 2>/dev/null | sed '1d;$d' | tr -d '\r\n')
+    EXPECTED_AUTH=$(printf '%s' "${ADMIN_USER}:$ADMIN_PASS" | uuencode -m - 2>/dev/null | sed '1d;$d' | tr -d '\r\n')
     if [ -z "$ADMIN_PASS" ] || [ -z "$EXPECTED_AUTH" ] || [ "$AUTH_IN" != "$EXPECTED_AUTH" ]; then
         echo "Status: 401 Unauthorized"
         echo "Content-Type: text/plain; charset=utf-8"
@@ -17,7 +16,7 @@ if [ -n "$HTTP_AUTHORIZATION" ]; then
         echo "Unauthorized"
         exit 0
     fi
-elif [ -z "$REMOTE_USER" ] && { [ -z "$SERVER_SOFTWARE" ] || [ -z "$GATEWAY_INTERFACE" ]; }; then
+elif [ -z "$REMOTE_USER" ]; then
     echo "Status: 401 Unauthorized"
     echo "Content-Type: text/plain; charset=utf-8"
     echo ""
@@ -87,7 +86,7 @@ if [ "$REQUEST_METHOD" = "POST" ] && [ -n "$CONTENT_LENGTH" ]; then
         send_err "413 Payload Too Large" "Payload too large"
     fi
     if [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
-        POST_DATA=$(dd bs=1 count="$CONTENT_LENGTH" 2>/dev/null)
+        POST_DATA=$(head -c "$CONTENT_LENGTH" 2>/dev/null)
         [ -z "$QUERY" ] && QUERY="$POST_DATA" || QUERY="${QUERY}&${POST_DATA}"
     fi
 fi
@@ -162,6 +161,9 @@ echo ""
 run_bounded() {
     _lim="$1"
     shift
+    _cmd_pid=""
+    _wd_pid=""
+    trap '[ -n "$_cmd_pid" ] && kill "$_cmd_pid" 2>/dev/null || true; [ -n "$_wd_pid" ] && kill "$_wd_pid" 2>/dev/null || true; exit 130' 1 2 15
     "$@" 2>&1 &
     _cmd_pid=$!
     (
@@ -179,6 +181,8 @@ run_bounded() {
     _wd_pid=$!
     wait "$_cmd_pid" 2>/dev/null || true
     kill "$_wd_pid" 2>/dev/null || true
+    wait "$_wd_pid" 2>/dev/null || true
+    trap - 1 2 15
 }
 
 case "$TOOL" in

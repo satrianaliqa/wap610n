@@ -17,31 +17,45 @@ then
 		return
 	else
 		# writing passphrase into wlan0.conf
-		grep -v "^NonProc_WPA_Personal_PSK" /tmp/wlan0.conf > /tmp/tmpwlan.conf
-		echo "NonProc_WPA_Personal_PSK = $newPass" >> /tmp/tmpwlan.conf
-		chmod 600 /tmp/tmpwlan.conf 2>/dev/null || true
-		mv /tmp/tmpwlan.conf "$CONFIGS_PATH/wlan0.conf"
+		_p_locked=0
+		if [ -x /bin/config_lock.sh ] && /bin/config_lock.sh $$ >/dev/null 2>&1; then
+			_p_locked=1
+		fi
+		if [ -x /bin/config_lock.sh ] && [ "$_p_locked" = "0" ]; then
+			echo "ERROR: Could not acquire config lock, Aborting"
+			return
+		fi
+		_tmpwlan="/tmp/tmpwlan.conf.$$"
+		_tmphostapd="/tmp/tmphostapd.conf.$$"
+		grep -v "^NonProc_WPA_Personal_PSK" /tmp/wlan0.conf > "$_tmpwlan"
+		echo "NonProc_WPA_Personal_PSK = $newPass" >> "$_tmpwlan"
+		chmod 600 "$_tmpwlan" 2>/dev/null || true
+		mv -f "$_tmpwlan" "$CONFIGS_PATH/wlan0.conf"
 		cp -p "$CONFIGS_PATH/wlan0.conf" /tmp/wlan0.conf
+		chmod 600 /tmp/wlan0.conf 2>/dev/null || true
 		
 		
 		# change passphrase in hostapd if setup is WPA
 		if [ -f "$CONFIGS_PATH/hostapd0.conf" ]; then
-			old_passphrase=`grep wpa_passphrase "$CONFIGS_PATH/hostapd0.conf"`
-			if [ -n "$old_passphrase" ]
-			then
-				sed "s|$old_passphrase|wpa_passphrase=$newPass|" "$CONFIGS_PATH/hostapd0.conf" > /tmp/tmphostapd.conf
+			if grep -q '^wpa_passphrase=' "$CONFIGS_PATH/hostapd0.conf"; then
+				awk -v np="$newPass" '/^wpa_passphrase=/ { print "wpa_passphrase=" np; next } { print }' "$CONFIGS_PATH/hostapd0.conf" > "$_tmphostapd"
 			else
-				# Insert new passphrase in correct location
-				sed "/wpa_group_rekey/ i\\
-wpa_passphrase=$newPass" "$CONFIGS_PATH/hostapd0.conf" > /tmp/tmphostapd.conf
+				# Insert new passphrase before wpa_group_rekey, or append if absent
+				awk -v np="$newPass" 'BEGIN { done=0 } !done && /wpa_group_rekey/ { print "wpa_passphrase=" np; done=1 } { print } END { if (!done) print "wpa_passphrase=" np }' "$CONFIGS_PATH/hostapd0.conf" > "$_tmphostapd"
 			fi
-			chmod 600 /tmp/tmphostapd.conf 2>/dev/null || true
-			mv /tmp/tmphostapd.conf "$CONFIGS_PATH/hostapd0.conf"
-			verify_pass=`grep wpa_passphrase "$CONFIGS_PATH/hostapd0.conf" | awk -F "=" '{print $2}'`
+			chmod 600 "$_tmphostapd" 2>/dev/null || true
+			mv -f "$_tmphostapd" "$CONFIGS_PATH/hostapd0.conf"
+			verify_pass=`awk -F "=" '/^wpa_passphrase=/ { print $2; exit }' "$CONFIGS_PATH/hostapd0.conf"`
 			if [ "$verify_pass" != "$newPass" ]; then
+				if [ "$_p_locked" = "1" ] && [ -x /bin/config_unlock.sh ]; then
+					/bin/config_unlock.sh $$ >/dev/null 2>&1 || true
+				fi
 				echo ERROR: Writing passphrase into the hostapd0.conf is failed
 				return
 			fi
+		fi
+		if [ "$_p_locked" = "1" ] && [ -x /bin/config_unlock.sh ]; then
+			/bin/config_unlock.sh $$ >/dev/null 2>&1 || true
 		fi
 		
 		# Files will be saved only once in init process, Flag will down by the mtlk_init.sh

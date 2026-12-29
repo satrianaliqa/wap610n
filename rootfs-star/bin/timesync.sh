@@ -57,12 +57,17 @@ try_http_date() {
 set_fallback_time
 
 if [ "$1" = "--once" ]; then
-	LOCK_DIR="/tmp/timesync.lock"
-	if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-		exit 0
+	LOCK_FILE="/tmp/timesync.lock"
+	if ! ln -s "$$" "$LOCK_FILE" 2>/dev/null; then
+		_lp=$(readlink "$LOCK_FILE" 2>/dev/null)
+		case "$_lp" in
+			''|*[!0-9]*) rm -rf "$LOCK_FILE" 2>/dev/null || true ;;
+			*) kill -0 "$_lp" 2>/dev/null && exit 0 || rm -f "$LOCK_FILE" 2>/dev/null || true ;;
+		esac
+		ln -s "$$" "$LOCK_FILE" 2>/dev/null || exit 0
 	fi
-	trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' 0
-	trap 'rmdir "$LOCK_DIR" 2>/dev/null || true; exit 130' 1 2 15
+	trap 'rm -f "$LOCK_FILE" 2>/dev/null || true' 0
+	trap 'rm -f "$LOCK_FILE" 2>/dev/null || true; exit 130' 1 2 15
 	if try_http_date 1.1.1.1 80 || try_http_date connectivitycheck.gstatic.com 80; then
 		echo "synced: $(date -u 2>/dev/null)" > "$LOG_FILE"
 		exit 0
@@ -73,6 +78,9 @@ fi
 
 for delay in 12 45 120 300 300 300 300; do
 	sleep "$delay"
+	if [ -r "$LOG_FILE" ] && grep -q '^synced:' "$LOG_FILE" 2>/dev/null; then
+		exit 0
+	fi
 	if has_default_route; then
 		if try_http_date 1.1.1.1 80 || try_http_date connectivitycheck.gstatic.com 80; then
 			echo "synced: $(date -u 2>/dev/null)" > "$LOG_FILE"
