@@ -413,23 +413,28 @@ static void str9100_gpio_irq_handler(int this_irq, void *dev_id, struct pt_regs 
 static irqreturn_t str9100_gpio_irq_handler(int this_irq, void *dev_id, struct pt_regs *regs)
 {
 	int i;
+	int iter;
 	u32 gpio_intr;
 	unsigned long flags;
 	void (*handlers[MAX_GPIO_LINE])(int);
 
-	INTC_CLEAR_EDGE_TRIGGER_INTERRUPT(INTC_GPIO_EXTERNAL_INT_BIT_INDEX);
+	for (iter = 0; iter < 4; iter++) {
+		spin_lock_irqsave(&str9100_gpio_lock, flags);
+		str9100_gpio_read_intrmaskedstatus(&gpio_intr);
+		if (gpio_intr) {
+			str9100_gpio_write_intrclear(gpio_intr);
+		}
+		for (i = 0; i < MAX_GPIO_LINE; i++) {
+			handlers[i] = ((gpio_intr & (1 << i)) != 0) ? gpio_isr[i] : NULL;
+		}
+		spin_unlock_irqrestore(&str9100_gpio_lock, flags);
 
-	spin_lock_irqsave(&str9100_gpio_lock, flags);
-	str9100_gpio_read_intrmaskedstatus(&gpio_intr);
-	if (gpio_intr) {
-		str9100_gpio_write_intrclear(gpio_intr);
-	}
-	for (i = 0; i < MAX_GPIO_LINE; i++) {
-		handlers[i] = ((gpio_intr & (1 << i)) != 0) ? gpio_isr[i] : NULL;
-	}
-	spin_unlock_irqrestore(&str9100_gpio_lock, flags);
-
-	if (gpio_intr) {
+		if (iter == 0) {
+			INTC_CLEAR_EDGE_TRIGGER_INTERRUPT(INTC_GPIO_EXTERNAL_INT_BIT_INDEX);
+		}
+		if (!gpio_intr) {
+			break;
+		}
 		for (i = 0; i < MAX_GPIO_LINE; i++) {
 			if (handlers[i] != NULL) {
 				handlers[i](i);
@@ -461,13 +466,13 @@ void str9100_gpio_set_edgeintr(void (*funcptr)(int),int trig_both,int trig_risin
 		/* Set Triggle Both */
 		str9100_gpio_read_intrboth(&intrtmp);
 		intrtmp &= ~(0x1 << gpio_pin);
-		intrtmp |= (trig_both << gpio_pin);
+		intrtmp |= ((trig_both & 0x1) << gpio_pin);
 		str9100_gpio_write_intrboth(intrtmp);
 
 		/* Set Triggle Rising/Falling */
 		str9100_gpio_read_intrriseneg(&intrtmp);
 		intrtmp &= ~(0x1 << gpio_pin);
-		intrtmp |= (trig_rising << gpio_pin);
+		intrtmp |= ((trig_rising & 0x1) << gpio_pin);
 		str9100_gpio_write_intrriseneg(intrtmp);
 
 		/* Unmask pin and clear any spurious edge latched during mode change */
@@ -522,7 +527,7 @@ void str9100_gpio_set_levelintr(void (*funcptr)(int),int trig_level, int gpio_pi
 		/* Set Triggle High/Low */
 		str9100_gpio_read_intrriseneg(&intrtmp);
 		intrtmp &= ~(0x1 << gpio_pin);
-		intrtmp |= (trig_level << gpio_pin);
+		intrtmp |= ((trig_level & 0x1) << gpio_pin);
 		str9100_gpio_write_intrriseneg(intrtmp);
 
 		/* Unmask pin and clear any stale latched status */
@@ -585,7 +590,8 @@ static struct proc_dir_entry *proc_str9100_gpio;
 int __init str9100_gpio_init(void)
 {
 #ifdef CONFIG_STR9100_GPIO_INTERRUPT
-	u32 i, ret;
+	u32 i;
+	int ret;
 #endif
 #ifdef STR9100_GPIO_INTERRUPT_TEST
 	/* test script */
@@ -613,7 +619,8 @@ int __init str9100_gpio_init(void)
 	ret = request_irq(INTC_GPIO_EXTERNAL_INT_BIT_INDEX, str9100_gpio_irq_handler, 0, "str9100_gpio", 0);
 	if (ret < 0) {
 		printk("request_irq fail : %d \n", ret);
-		return 0;
+		remove_proc_entry("str9100/gpio", NULL);
+		return ret;
 	} else {
 		printk("GPIO interrupt handler install ok. \n");
 	}

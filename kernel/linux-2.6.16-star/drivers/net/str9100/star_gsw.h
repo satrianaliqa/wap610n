@@ -321,10 +321,10 @@
 	((GSW_INTERRUPT_STATUS) = (0x00001FFF))
 
 #define GSW_CLEAR_INTERRUPT_STATUS_SOURCES(source) \
-	((GSW_INTERRUPT_STATUS) |= (source))
+	((GSW_INTERRUPT_STATUS) = (source))
 
 #define GSW_CLEAR_INTERRUPT_STATUS_SOURCE_BIT(source_bit_index) \
-	((GSW_INTERRUPT_STATUS) |= (1 << (source_bit_index)))
+	((GSW_INTERRUPT_STATUS) = (1UL << (source_bit_index)))
 
 #define GSW_DISABLE_ALL_INTERRUPT_STATUS_SOURCES() \
 	((GSW_INTERRUPT_MASK) = (0x00001FFF))
@@ -459,7 +459,7 @@
 	(INTC_INTERRUPT_MASK) |= ((1 << source_bit_index))
 
 #define INTC_CLEAR_EDGE_TRIGGER_INTERRUPT(source_bit_index) \
-	(INTC_INTERRUPT_CLEAR_EDGE_TRIGGER) |= ((1 << source_bit_index))
+	((INTC_INTERRUPT_CLEAR_EDGE_TRIGGER) = (1UL << (source_bit_index)))
 
 #define INTC_SET_INTERRUPT_EDGE_TRIGGER(source_bit_index) \
 	(INTC_INTERRUPT_TRIGGER_MODE) |= ((1 << source_bit_index))

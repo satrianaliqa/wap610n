@@ -540,11 +540,11 @@
 
 
 #define	HAL_GSW_CLEAR_INTERRUPT_STATUS_SOURCES(source) \
-    (GSW_INTERRUPT_STATUS_REG |= (source))
+    (GSW_INTERRUPT_STATUS_REG = (source))
 
 
 #define	HAL_GSW_CLEAR_INTERRUPT_STATUS_SOURCE_BIT(source_bit_index) \
-    (GSW_INTERRUPT_STATUS_REG |= (1 << (source_bit_index)))
+    (GSW_INTERRUPT_STATUS_REG = (1UL << (source_bit_index)))
 
 
 #define	HAL_GSW_DISABLE_ALL_INTERRUPT_STATUS_SOURCES() \

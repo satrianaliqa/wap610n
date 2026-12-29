@@ -120,11 +120,11 @@
 
 
 #define	HAL_GPIO_SET_DATA_OUT_HIGH(gpio_index) \
-    ((GPIO_DATA_SET_REG) |= (gpio_index))
+    ((GPIO_DATA_SET_REG) = (gpio_index))
 
 
 #define	HAL_GPIO_SET_DATA_OUT_LOW(gpio_index) \
-    ((GPIO_DATA_CLEAR_REG) |= (gpio_index))
+    ((GPIO_DATA_CLEAR_REG) = (gpio_index))
 
 
 #define	HAL_GPIO_ENABLE_INTERRUPT(gpio_index) \

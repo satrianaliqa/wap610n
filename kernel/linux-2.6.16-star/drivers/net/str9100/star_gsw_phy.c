@@ -26,6 +26,7 @@
  *
  ********************************************************************************/
 #include <linux/fs.h>
+#include <linux/spinlock.h>
 #include <asm/uaccess.h>
 #include <linux/delay.h>
 #include "star_gsw_phy.h"
@@ -204,11 +205,15 @@ static int star_gsw_set_phy_addr(u8 mac_port, u8 phy_addr)
 	return status;
 }
 
+static spinlock_t star_gsw_mdio_lock = SPIN_LOCK_UNLOCKED;
+
 static int star_gsw_read_phy(u8 phy_addr, u8 phy_reg, u16 volatile *read_data)
 {
 	u32 status;
 	int i;
+	unsigned long flags;
 
+	spin_lock_irqsave(&star_gsw_mdio_lock, flags);
 	// clear previous rw_ok status
 	GSW_PHY_CONTROL = (0x1 << 15);
 
@@ -230,19 +235,23 @@ static int star_gsw_read_phy(u8 phy_addr, u8 phy_reg, u16 volatile *read_data)
 			// clear the rw_ok status, and clear other bits value
 			GSW_PHY_CONTROL = (0x1 << 15);
 			*read_data = (u16) ((status >> 16) & 0xFFFF);
+			spin_unlock_irqrestore(&star_gsw_mdio_lock, flags);
 			return (1);
 		} else {
 			udelay(10);
 		}
 	}
 
+	spin_unlock_irqrestore(&star_gsw_mdio_lock, flags);
 	return (0);
 }
 
 static int star_gsw_write_phy(u8 phy_addr, u8 phy_reg, u16 write_data)
 {
 	int i;
+	unsigned long flags;
 
+	spin_lock_irqsave(&star_gsw_mdio_lock, flags);
 	// clear previous rw_ok status
 	GSW_PHY_CONTROL = (0x1 << 15);
 
@@ -264,12 +273,14 @@ static int star_gsw_write_phy(u8 phy_addr, u8 phy_reg, u16 write_data)
 		if ((GSW_PHY_CONTROL) & (0x1 << 15)) {
 			// clear the rw_ok status, and clear other bits value
 			GSW_PHY_CONTROL = (0x1 << 15);
+			spin_unlock_irqrestore(&star_gsw_mdio_lock, flags);
 			return (1);
 		} else {
 			udelay(10);
 		}
 	}
 
+	spin_unlock_irqrestore(&star_gsw_mdio_lock, flags);
 	return (0);
 }
 
@@ -873,7 +884,7 @@ int std_phy_power_down(int phy_addr, int y)
 {
 	u16 phy_data = 0, phy_id = 0;
 	// power-down or up the PHY
-	if (!star_gsw_read_phy(phy_addr, 0, &phy_data))
+	if (!star_gsw_read_phy(phy_addr, 0, &phy_data) || phy_data == 0xFFFF)
 		return -1;
 	if (y==1) // down
 		phy_data |= (0x1 << 11);
@@ -4164,11 +4175,12 @@ EXPORT_SYMBOL(rtl8306_setAsic1dPortState);
 @comm
 */
 int32 rtl8306_getAsic1dPortState(uint32 port, uint32 *state) {
-	uint32 regValue;
+	uint32 regValue = 0;
 
 	if ((port > RTL8306_PORT5) || (state == NULL))
 		return FAILED;
-	rtl8306_getAsicPhyReg(4, 21, 3, &regValue);
+	if (rtl8306_getAsicPhyReg(4, 21, 3, &regValue) != SUCCESS)
+		return FAILED;
 	*state = (regValue & (0x3 << 2*port)) >> (2*port);	
 	return SUCCESS;
 }
@@ -5066,6 +5078,7 @@ int star_switch_get_port_link_status(char *buffer, char **start, off_t offset,
 	for (port_cnt=0;port_cnt<4;port_cnt++) {
 		phy_data = 0;
 		if (star_gsw_read_phy(port_cnt, STATUS_REGISTER, &phy_data) &&
+		    phy_data != 0xFFFF &&
 		    (phy_data & LINK_STATUS_BIT_MASK)) {
 			last_status_trans[port_cnt] = '1';
 		} else {
@@ -5087,7 +5100,8 @@ int star_switch_get_port_link_status(char *buffer, char **start, off_t offset,
 int star_switch_get_port_enable(char *buffer, char **start, off_t offset,
         int length, int *eof, void *data)
 {
-	int tmp = 0, num = 0;
+	uint32 tmp = 0;
+	int num = 0;
 	int i;
 	char tmpBuf[5] = {0};
 
@@ -5097,7 +5111,9 @@ int star_switch_get_port_enable(char *buffer, char **start, off_t offset,
 	}
 
 	for (i = 0; i < 4; i++) {
-		rtl8306_getAsic1dPortState(i, &tmp);
+		if (rtl8306_getAsic1dPortState(i, &tmp) != SUCCESS) {
+			tmp = 0;
+		}
 		tmpBuf[3 - i] = (char) (tmp + '0');
 	}
 

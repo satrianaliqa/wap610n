@@ -148,7 +148,15 @@ static struct irqaction str9100_counter_irq = {
 
 static int str9100_counter_read_proc(char *page, char **start, off_t off, int count, int *eof, void *data)
 {
-	return sprintf(page, "str9100_counter_tick: %llu\n", str9100_counter_tick + TIMER2_COUNTER_REG);
+	int num;
+
+	if (off > 0) {
+		*eof = 1;
+		return 0;
+	}
+	num = sprintf(page, "str9100_counter_tick: %llu\n", str9100_read_counter());
+	*eof = 1;
+	return num;
 }
 static int
 str9100_counter_write_proc(struct file *file, const char __user *buffer,

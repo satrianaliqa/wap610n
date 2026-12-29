@@ -11,6 +11,8 @@
 #include <limits.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/file.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -698,9 +700,13 @@ static int apply_config(int sock, const mn_cfg_t *cfg)
     f_cnt++;
 
     {
-        int r_nat = replace_table(sock, "nat", &nb, n_he, n_uf, n_cnt);
+        /* Fail-closed: install filter table before nat table */
         int r_flt = replace_table(sock, "filter", &fb, f_he, f_uf, f_cnt);
-        if (r_nat != 0 || r_flt != 0) {
+        int r_nat = -1;
+        if (r_flt == 0) {
+            r_nat = replace_table(sock, "nat", &nb, n_he, n_uf, n_cnt);
+        }
+        if (r_flt != 0 || r_nat != 0) {
             rc = -1;
         }
     }
@@ -949,13 +955,13 @@ static void print_table_status(int sock, const char *name)
             snprintf(tgt, sizeof(tgt), "%.*s", (int)sizeof(t->u.user.name) - 1, t->u.user.name);
         }
 
-        printf("  %-11s pkts=%-6llu bytes=%-8llu prot=%-4s in=%-6s out=%-6s src=%-15s dst=%-15s\n",
+        printf("  %-11s pkts=%-6llu bytes=%-8llu prot=%-4s in=%-6.*s out=%-6.*s src=%-15s dst=%-15s\n",
                tgt,
                (unsigned long long)e->counters.pcnt,
                (unsigned long long)e->counters.bcnt,
                pstr,
-               e->ip.iniface[0] ? e->ip.iniface : "*",
-               e->ip.outiface[0] ? e->ip.outiface : "*",
+               (int)IFNAMSIZ, e->ip.iniface[0] ? e->ip.iniface : "*",
+               (int)IFNAMSIZ, e->ip.outiface[0] ? e->ip.outiface : "*",
                sbuf, dbuf);
         off += e->next_offset;
     }
@@ -985,6 +991,7 @@ static void print_status(int sock)
 int main(int argc, char **argv)
 {
     int sock;
+    int lock_fd = -1;
     int rc = 0;
 
     if (argc < 2) {
@@ -996,6 +1003,14 @@ int main(int argc, char **argv)
     if (sock < 0) {
         fprintf(stderr, "mini-nat: raw socket failed: %s\n", strerror(errno));
         return 1;
+    }
+
+    if (strcmp(argv[1], "--flush") == 0 || (strcmp(argv[1], "--apply") == 0 && argc >= 3)) {
+        lock_fd = open("/var/run/mini-nat.lock", O_CREAT | O_RDWR, 0600);
+        if (lock_fd >= 0) {
+            while (flock(lock_fd, LOCK_EX) < 0 && errno == EINTR) {
+            }
+        }
     }
 
     if (strcmp(argv[1], "--flush") == 0) {
@@ -1014,6 +1029,10 @@ int main(int argc, char **argv)
         rc = 1;
     }
 
+    if (lock_fd >= 0) {
+        flock(lock_fd, LOCK_UN);
+        close(lock_fd);
+    }
     close(sock);
     return rc ? 1 : 0;
 }

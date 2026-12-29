@@ -1198,8 +1198,8 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 {
 	struct cfi_private *cfi = map->fldrv_priv;
 	unsigned long timeo = jiffies + HZ;
-	/* see comments in do_write_oneword() regarding uWriteTimeo. */
-	unsigned long uWriteTimeout = ( HZ / 1000 ) + 1;
+	/* Allow realistic time for NOR buffer-write completion on 100 Hz kernels. */
+	unsigned long uWriteTimeout = msecs_to_jiffies(100) + 1;
 	int ret = -EIO;
 	unsigned long cmd_adr;
 	int z, words;
@@ -1278,7 +1278,19 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 			break;
 
 		if (chip_ready(map, adr)) {
+			if (chip_good(map, adr, datum)) {
+				ret = 0;
+				xip_enable(map, chip, adr);
+				goto op_done;
+			}
+			/* AMD Write-to-Buffer-Abort-Reset sequence before returning error */
+			cfi_send_gen_cmd(0xAA, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
+			cfi_send_gen_cmd(0x55, cfi->addr_unlock2, chip->start, map, cfi, cfi->device_type, NULL);
+			cfi_send_gen_cmd(0xF0, cfi->addr_unlock1, chip->start, map, cfi, cfi->device_type, NULL);
 			xip_enable(map, chip, adr);
+			printk(KERN_WARNING "MTD %s(): write-buffer abort/verify failed at 0x%lx\n",
+			       __func__, adr);
+			ret = -EIO;
 			goto op_done;
 		}
 
@@ -1640,6 +1652,7 @@ static void cfi_amdstd_sync (struct mtd_info *mtd)
 
 		default:
 			/* Not an idle state */
+			set_current_state(TASK_UNINTERRUPTIBLE);
 			add_wait_queue(&chip->wq, &wait);
 
 			spin_unlock(chip->mutex);

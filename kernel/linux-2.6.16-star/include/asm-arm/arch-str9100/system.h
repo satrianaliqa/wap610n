@@ -33,10 +33,8 @@
 
 static inline void arch_idle(void)
 {
-	//Jacky.Yang 20-May-2009, Begin - Power Management patch
-	volatile u32 dst= (*((u32 volatile *)(SYSVA_FLASH_BASE_ADDR + 0x20000)));
-	//Jacky.Yang 20-May-2009, End - Power Management patch
 	cpu_do_idle();
+	barrier();
 }
 
 static inline void arch_reset(char mode)
@@ -47,7 +45,19 @@ static inline void arch_reset(char mode)
 extern u64 volatile str9100_counter_tick;
 static inline u64 str9100_read_counter(void)
 {
-        return (str9100_counter_tick + TIMER2_COUNTER_REG);
+	unsigned long flags;
+	u64 hi;
+	u32 lo;
+
+	local_irq_save(flags);
+	lo = TIMER2_COUNTER_REG;
+	hi = str9100_counter_tick;
+	if ((TIMER_INTERRUPT_STATUS_REG & (1UL << TIMER2_OVERFLOW_INTERRUPT_BIT_INDEX)) &&
+	    lo < 0x80000000UL) {
+		hi += (1ULL << 32);
+	}
+	local_irq_restore(flags);
+	return hi + lo;
 }
 
 #endif

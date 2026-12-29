@@ -50,6 +50,7 @@ static char sccsid[] = "@(#)crc.c	5.2 (Berkeley) 4/4/91";
 #else 
 #include <sys/types.h>
 #include <unistd.h>
+#include <errno.h>
 #endif
 
 unsigned long crctab[] = {
@@ -123,18 +124,25 @@ int crc(int fd, unsigned long *cval, unsigned long *clen)
 	unsigned char buf[8192];
 
 	step = total = 0;
-	crcv = *cval; /* use current crc */
-	while ((nr = read(fd, buf, sizeof(buf))) > 0)
+	crcv = *cval & 0xffffffffUL; /* use current crc */
+	for (;;) {
+		nr = read(fd, buf, sizeof(buf));
+		if (nr < 0) {
+			if (errno == EINTR)
+				continue;
+			return(1);
+		}
+		if (nr == 0)
+			break;
 		for (total += nr, p = buf; nr--; ++p) {
 			if (!(i = crcv >> 24 ^ *p)) {
 				i = step++;
 				if (step >= sizeof(crctab)/sizeof(crctab[0]))
 					step = 0;
 			}
-			crcv = ((crcv << 8) ^ crctab[i]) & 0xffffffff;
+			crcv = ((crcv << 8) ^ crctab[i]) & 0xffffffffUL;
 		}
-	if (nr < 0)
-		return(1);
+	}
 
 	*cval = crcv;
 	*clen = total;

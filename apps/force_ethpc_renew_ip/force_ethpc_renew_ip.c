@@ -95,11 +95,12 @@ int get_config(char *config_value, char *config_name, char *config_file)
 		char *p = line;
 		while (*p == ' ' || *p == '\t')
 			p++;
-		if (strncmp(p, config_name, klen) == 0 &&
-		    (p[klen] == '=' || p[klen] == ' ' || p[klen] == '\t')) {
-			char *eq = strchr(p + klen, '=');
-			if (eq) {
-				char *val = eq + 1;
+		if (strncmp(p, config_name, klen) == 0) {
+			char *q = p + klen;
+			while (*q == ' ' || *q == '\t')
+				q++;
+			if (*q == '=') {
+				char *val = q + 1;
 				int out_i = 0;
 				char *nl = strpbrk(val, "\r\n");
 				if (nl) *nl = '\0';
@@ -370,12 +371,16 @@ int get_station_layer3_link_status(void)
 		return 0;
 
 	while(fgets(tmpBuf, sizeof(tmpBuf), fptr) != NULL){
+		unsigned int st = 0;
 		if(strstr(tmpBuf, "Inter-") || strstr(tmpBuf, "face")){
 			continue;
 		}
-		paramCount = sscanf(tmpBuf, "%15s %d %15s %15s %15s %d %d %d %d %d %d", ifName, &link_status, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
+		paramCount = sscanf(tmpBuf, "%15s %x %15s %15s %15s %d %d %d %d %d %d", ifName, &st, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
+		if(paramCount >= 2 && strncmp(ifName, "wlan0", 5) == 0){
+			link_status = (int)st;
+			break;
+		}
 	}
-	(void)paramCount;
 	fclose(fptr);
 
 	//If security is configured to WPA-PSK, WEP-OPEN or WEP-AUTO, 

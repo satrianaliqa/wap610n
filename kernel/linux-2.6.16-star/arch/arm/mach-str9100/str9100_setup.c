@@ -58,7 +58,7 @@ static struct map_desc str9100_std_desc[] __initdata = {
 	//Jacky.Yang 20-May-2009, Begin - Power Management patch
 		.virtual = SYSVA_FLASH_BASE_ADDR,
 		.pfn = __phys_to_pfn(SYSPA_FLASH_BASE_ADDR),
-		.length = SZ_8M,
+		.length = SZ_4M,
 		.type = MT_DEVICE
 	}, {
 	//Jacky.Yang 20-May-2009, End - Power Management patch

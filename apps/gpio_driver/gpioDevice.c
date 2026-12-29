@@ -175,7 +175,8 @@ void pbc_validate_push(unsigned long pbc_wait_flag)
 	}
 
 	if (gpio == RESET_DFT_GPIO) {
-		pb_waiting_time = 12 * RESET_DFT_WAIT_SEC;
+		/* MSECS_TO_JIFFIES(75) truncates to 70ms at HZ=100; ~43 ticks = ~3.01s */
+		pb_waiting_time = 14 * RESET_DFT_WAIT_SEC + 1;
 	} else {
 		pb_waiting_time = 2;
 	}
@@ -333,27 +334,32 @@ static ssize_t gpio_read(struct file *file, char *buf, size_t count, loff_t *off
 	}
 }
 
-void led_pulse(unsigned long lednum)
+static int is_output_led_gpio(int gpio)
+{
+	int i;
+
+	for (i = 0; i < numOutputLeds && i < MAX_GPIOS; i++) {
+		if (outputLeds[i] == gpio) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static void led_pulse_locked(unsigned long lednum)
 {
 	int *currIndex;
 	int *currRepetition;
 	int pulse_len;
 	int ledStatus;
 	led_pattern_t *currPattern;
-	unsigned long flags;
 
-	if (lednum >= MAX_HW_GPIOS)
-		return;
-
-	spin_lock_irqsave(&gpio_lock, flags);
 	if (gpio_unloading) {
-		spin_unlock_irqrestore(&gpio_lock, flags);
 		return;
 	}
 
 	currPattern = ledPatternsUsed[lednum].pattern;
 	if (currPattern == NULL) {
-		spin_unlock_irqrestore(&gpio_lock, flags);
 		return;
 	}
 
@@ -372,7 +378,6 @@ void led_pulse(unsigned long lednum)
 	    ledPatternsUsed[lednum].curr_repetition == currPattern->repetition_count) {
 		gpio_set((int)lednum, GPIO_OFF);
 		ledPatternsUsed[lednum].pattern = NULL;
-		spin_unlock_irqrestore(&gpio_lock, flags);
 		return;
 	}
 
@@ -387,6 +392,17 @@ void led_pulse(unsigned long lednum)
 	ledStatus = (*currIndex & 0x1) ? GPIO_OFF : GPIO_ON;
 	gpio_set((int)lednum, ledStatus);
 	(*currIndex)++;
+}
+
+void led_pulse(unsigned long lednum)
+{
+	unsigned long flags;
+
+	if (lednum >= MAX_HW_GPIOS)
+		return;
+
+	spin_lock_irqsave(&gpio_lock, flags);
+	led_pulse_locked(lednum);
 	spin_unlock_irqrestore(&gpio_lock, flags);
 }
 
@@ -475,9 +491,8 @@ static ssize_t gpio_write(struct file *file, const char *buf, size_t count, loff
 	if (gpio >= MAX_HW_GPIOS || gpio < 0)
 		return (-ENODEV);
 
-	/* Protect hardware input pushbutton pins (e.g. Reset GPIO 3, WPS GPIO 13)
-	 * from accidental output writes via /dev/gpioN or aliased /dev/ledN nodes. */
-	if (is_pushbutton_gpio(gpio))
+	/* Protect hardware input pushbutton pins and non-LED GPIOs from writes */
+	if (is_pushbutton_gpio(gpio) || !is_output_led_gpio(gpio))
 		return (-EPERM);
 
 	if (count == 0)
@@ -525,8 +540,8 @@ static ssize_t gpio_write(struct file *file, const char *buf, size_t count, loff
 		spin_unlock_irqrestore(&gpio_lock, flags);
 	} else {
 		ledPatternsUsed[gpio].pattern = &(ledPatterns[pat_idx]);
+		led_pulse_locked((unsigned long)gpio);
 		spin_unlock_irqrestore(&gpio_lock, flags);
-		led_pulse((unsigned long)gpio);
 	}
 
 	return (ssize_t)orig_count;
@@ -587,15 +602,18 @@ static int __init gpio_init_module(void)
 
 	SET_MODULE_OWNER(&gpioFops);
 
+	gpio_unloading = 0;
+	gpio_init();
+
 	major = register_chrdev(DEVICE_NUM, MODULE_NAME, &gpioFops);
 	if (major < 0) {
 		printk(KERN_ERR "Can't register %d\n ", DEVICE_NUM);
+		gpio_cleanup();
 		return major;
 	} else {
 		printk("registered %d\n", major);
 	}
 	printk("Num LEDs to init %d\n", numOutputLeds);
-	gpio_init();
 	return 0;
 }
 

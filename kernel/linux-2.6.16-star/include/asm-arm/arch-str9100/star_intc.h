@@ -127,87 +127,87 @@
  * macro declarations
  */
 #define	HAL_INTC_READ_INTERRUPT_SOURCE(int_source) \
-{ \
+do { \
     (int_source) = (INTC_INTERRUPT_SOURCE_REG); \
-}
+} while (0)
 
 
 #define	HAL_INTC_READ_INTERRUPT_MASK(int_mask) \
-{ \
+do { \
     (int_mask) = (INTC_INTERRUPT_MASK_REG); \
-}
+} while (0)
 
 
 #define	HAL_INTC_WRITE_INTERRUPT_MASK(int_mask)	\
-{ \
+do { \
     (INTC_INTERRUPT_MASK_REG) = (int_mask); \
-}
+} while (0)
 
 
 #define	HAL_INTC_ENABLE_INTERRUPT_SOURCE(source_bit_index) \
-{ \
-    (INTC_INTERRUPT_MASK_REG) &= (~(1 << source_bit_index)); \
-}
+do { \
+    (INTC_INTERRUPT_MASK_REG) &= (~(1UL << (source_bit_index))); \
+} while (0)
 
 
 #define	HAL_INTC_DISABLE_INTERRUPT_SOURCE(source_bit_index) \
-{ \
-    (INTC_INTERRUPT_MASK_REG) |= (1 << source_bit_index); \
-}
+do { \
+    (INTC_INTERRUPT_MASK_REG) |= (1UL << (source_bit_index)); \
+} while (0)
 
 
 #define	HAL_INTC_CLEAR_EDGE_TRIGGER_INTERRUPT(source_bit_index)	\
-{ \
-    (INTC_INTERRUPT_CLEAR_EDGE_TRIGGER_REG) = (1 << source_bit_index); \
-}
+do { \
+    (INTC_INTERRUPT_CLEAR_EDGE_TRIGGER_REG) = (1UL << (source_bit_index)); \
+} while (0)
 
 
 #define	HAL_INTC_SET_EDGE_TRIGGER_MODE(source_bit_index) \
-{ \
-    (INTC_INTERRUPT_TRIGGER_MODE_REG) |= (1 << source_bit_index);\
-}
+do { \
+    (INTC_INTERRUPT_TRIGGER_MODE_REG) |= (1UL << (source_bit_index)); \
+} while (0)
 
 
 #define	HAL_INTC_SET_LEVEL_TRIGGER_MODE(source_bit_index) \
-{ \
-    (INTC_INTERRUPT_TRIGGER_MODE_REG) &= (~(1 << source_bit_index)); \
-}
+do { \
+    (INTC_INTERRUPT_TRIGGER_MODE_REG) &= (~(1UL << (source_bit_index))); \
+} while (0)
 
 
 #define	HAL_INTC_SET_RISING_EDGE_TRIGGER_LEVEL(source_bit_index) \
-{ \
-    (INTC_INTERRUPT_TRIGGER_LEVEL_REG) &= (~(1 << source_bit_index)); \
-}
+do { \
+    (INTC_INTERRUPT_TRIGGER_LEVEL_REG) &= (~(1UL << (source_bit_index))); \
+} while (0)
 
 
 #define	HAL_INTC_SET_FALLING_EDGE_TRIGGER_LEVEL(source_bit_index) \
-{ \
-    (INTC_INTERRUPT_TRIGGER_LEVEL_REG) |= (1 << source_bit_index); \
-}
+do { \
+    (INTC_INTERRUPT_TRIGGER_LEVEL_REG) |= (1UL << (source_bit_index)); \
+} while (0)
 
 
 #define	HAL_INTC_SET_ACTIVE_HIGH_TRIGGER_LEVEL(source_bit_index) \
-{ \
-    (INTC_INTERRUPT_TRIGGER_LEVEL_REG) &= (~(1 << source_bit_index));\
-}
+do { \
+    (INTC_INTERRUPT_TRIGGER_LEVEL_REG) &= (~(1UL << (source_bit_index))); \
+} while (0)
 
 
 #define	HAL_INTC_SET_ACTIVE_LOW_TRIGGER_LEVEL(source_bit_index)	\
-{ \
-    (INTC_INTERRUPT_TRIGGER_LEVEL_REG) |= ((1 << source_bit_index)); \
-}
+do { \
+    (INTC_INTERRUPT_TRIGGER_LEVEL_REG) |= (1UL << (source_bit_index)); \
+} while (0)
 
 
 #define	HAL_INTC_ASSIGN_INTERRUPT_TO_IRQ(source_bit_index) \
-{ \
-    (INTC_FIQ_MODE_SELECT_REG) &= (~(1 << source_bit_index)); \
-}
+do { \
+    (INTC_FIQ_MODE_SELECT_REG) &= (~(1UL << (source_bit_index))); \
+} while (0)
 
 
 #define	HAL_INTC_ASSIGN_INTERRUPT_TO_FIQ(source_bit_index) \
-{ \
-    (INTC_FIQ_MODE_SELECT_REG) |= (1 << source_bit_index); \
-}
+do { \
+    (INTC_FIQ_MODE_SELECT_REG) |= (1UL << (source_bit_index)); \
+} while (0)
 
 
 #endif	// end of #ifndef _STAR_INTC_H_

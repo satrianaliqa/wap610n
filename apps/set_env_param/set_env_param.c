@@ -306,6 +306,15 @@ int main(int argc, char *argv[])
 		out_offset += entry_len;
 	}
 
+	/* Skip 64 KB NOR erase/rewrite when environment contents are unchanged */
+	if (memcmp(raw_buf + ENV_HEADER_SIZE, new_env_data, ENV_SIZE) == 0)
+	{
+		fclose(f);
+		free(new_env_data);
+		free(raw_buf);
+		return 0;
+	}
+
 	/* Compute CRC32 over the entire ENV_SIZE bytes (remaining bytes zero-padded) */
 	new_crc = crc32(0, (const char *)new_env_data, ENV_SIZE);
 	memcpy(raw_buf, &new_crc, ENV_HEADER_SIZE);
@@ -338,7 +347,14 @@ int main(int argc, char *argv[])
 		free(raw_buf);
 		return 1;
 	}
-	ioctl(fileno(f), BLKFLSBUF, 0);
+	if (ioctl(fileno(f), BLKFLSBUF, 0) != 0)
+	{
+		printf("\nCannot flush buffer cache for %s\n", MTD_ENV_BLOCK_NAME);
+		fclose(f);
+		free(new_env_data);
+		free(raw_buf);
+		return 1;
+	}
 
 	/* Verify write directly from flash by reading back and comparing */
 	verify_buf = (unsigned char *)malloc(CFG_ENV_SIZE);

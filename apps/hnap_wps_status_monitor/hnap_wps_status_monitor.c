@@ -32,13 +32,16 @@ int get_station_link_status(void)
 
 	//printf("is_station_wlan_link_up..\n");
 	while(fgets(tmpBuf, sizeof(tmpBuf), fptr) != NULL){
+		unsigned int st = 0;
 		if(strstr(tmpBuf, "Inter-") || strstr(tmpBuf, "face")){
 			continue;
 		}
-		paramCount = sscanf(tmpBuf, "%15s %d %15s %15s %15s %d %d %d %d %d %d", ifName, &link_status, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
-		//printf("paramCount=%d, link_status=%d\n", paramCount, link_status);
-		if(paramCount == 11)
+		paramCount = sscanf(tmpBuf, "%15s %x %15s %15s %15s %d %d %d %d %d %d", ifName, &st, link, level, noise, &nwid, &crypt, &frag, &retry, &misc, &missed_beacon);
+		if(paramCount >= 2 && strncmp(ifName, "wlan0", 5) == 0){
+			link_status = (int)st;
 			printf("=====> link status of wlan is %d\n", link_status);
+			break;
+		}
 	}
 	
 	fclose(fptr);
@@ -48,13 +51,17 @@ int get_station_link_status(void)
 
 int expose_wps_status(int statusCode)
 {
-	FILE *fp = fopen("/tmp/hnap_wps_status.tmp", "w");
+	char tmpPath[64];
+	FILE *fp;
+
+	snprintf(tmpPath, sizeof(tmpPath), "/tmp/hnap_wps_status.tmp.%d", (int)getpid());
+	fp = fopen(tmpPath, "w");
 	if (fp) {
 		fprintf(fp, "%d\n", statusCode);
-		if (fclose(fp) == 0 && rename("/tmp/hnap_wps_status.tmp", "/tmp/hnap_wps_status") == 0) {
+		if (fclose(fp) == 0 && rename(tmpPath, "/tmp/hnap_wps_status") == 0) {
 			return 0;
 		}
-		unlink("/tmp/hnap_wps_status.tmp");
+		unlink(tmpPath);
 	}
 	return -1;
 }
@@ -112,6 +119,7 @@ int main(int argc, char *argv[])
 	int wps_status=0;
 	int delay_exit;
 	int retry=0;
+	int poll_secs=0;
 	int last_status=0;
 
 	struct sigaction sa;
@@ -153,9 +161,15 @@ int main(int argc, char *argv[])
 	}
 
 	retry = 0;
+	poll_secs = 0;
 	while(1){
 		if(gotSignal){
 			goto End;
+		}
+		if(poll_secs >= 180){
+			unlink("/var/wpsRunning");
+			printf("EXIT.., WPS monitor 180s hard timeout reached\n");
+			break;
 		}
 		result = stat("/tmp/wps_current_status", &statBuf);
 		if(result != -1){
@@ -212,11 +226,13 @@ int main(int argc, char *argv[])
 			}else{
 				printf("%dth can not found /tmp/wps_current_status..\n", retry);
 				sleep(3);
+				poll_secs += 3;
 				continue;
 			}
 		}
 
 		sleep(1);
+		poll_secs++;
 	}
 
 	if(wps_status==99 || wps_status==10 || wps_status==11 || 

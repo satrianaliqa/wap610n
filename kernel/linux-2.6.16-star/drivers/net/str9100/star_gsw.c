@@ -1087,8 +1087,7 @@ static int star_gsw_read_proc(char *page, char **start, off_t off, int count, in
 
 	num += sprintf(page + num, "Int. Buffer free pages count : %x(%d)\n", 
 				   GSW_QUEUE_STATUS_TEST_1&0xFF,GSW_QUEUE_STATUS_TEST_1&0xFF);
-	num += sprintf(page + num, "Interrupt Status    : %x (Clean After Read)\n", GSW_INTERRUPT_STATUS);
-	GSW_INTERRUPT_STATUS= GSW_INTERRUPT_STATUS;
+	num += sprintf(page + num, "Interrupt Status    : %x\n", GSW_INTERRUPT_STATUS);
 
 	num += sprintf(page + num, "Switch Register: %x \n", GSW_SWITCH_CONFIG);
 	num += sprintf(page + num, "MAC0 REG: %x (%s:%s,%s,%s,%s)\n", GSW_MAC_PORT_0_CONFIG,
@@ -1848,6 +1847,10 @@ IRQ_RETURN star_gsw_fsqf_isr(int irq, void *dev_id, struct pt_regs *regs)
 	// because in normal state, fsql only invoke once and set_bit is atomic function.
 	// so I don't mask it.
 	set_bit(0, &is_qf);
+	if (likely(netif_rx_schedule_prep(&STAR_NAPI_DEV))) {
+		disable_irq_nosync(INTC_GSW_FSRC_BIT_INDEX);
+		__netif_rx_schedule(&STAR_NAPI_DEV);
+	}
 #else
 	INTC_INTERRUPT_MASK |= (0x1 << INTC_GSW_FSRC_BIT_INDEX);
 	INTC_INTERRUPT_MASK |= (0x1 << INTC_GSW_FSQF_BIT_INDEX);
@@ -1940,6 +1943,34 @@ static int star_gsw_uninstall_isr(struct net_device *dev)
 		GSW_TS_DMA_STOP();
 		clear_bit(0, &is_qf);
 #endif
+		/* Drain pending TX skbs and reset DMA ring indices to avoid close/open desync */
+		if (txring.vir_addr) {
+			int i;
+			STAR_GSW_TXDESC volatile *txdesc_ptr = txring.vir_addr;
+			for (i = 0; i < STAR_GSW_MAX_TFD_NUM; i++, txdesc_ptr++) {
+				if (txring.skb_ptr[i]) {
+					dev_kfree_skb_any(txring.skb_ptr[i]);
+					txring.skb_ptr[i] = NULL;
+				}
+				txdesc_ptr->cown = 1;
+				txdesc_ptr->fs = 0;
+				txdesc_ptr->ls = 0;
+				txdesc_ptr->length = 0;
+			}
+			txring.cur_index = 0;
+			txring.to_free_index = 0;
+			GSW_WRITE_TSSD((u32)txring.phy_addr);
+		}
+		if (rxring.vir_addr) {
+			int i;
+			STAR_GSW_RXDESC volatile *rxdesc_ptr = rxring.vir_addr;
+			for (i = 0; i < STAR_GSW_MAX_RFD_NUM; i++, rxdesc_ptr++) {
+				rxdesc_ptr->cown = 0;
+				rxdesc_ptr->length = MAX_PACKET_LEN;
+			}
+			rxring.cur_index = 0;
+			GSW_WRITE_FSSD((u32)rxring.phy_addr);
+		}
 		free_irq(INTC_GSW_FSRC_BIT_INDEX, STAR_GSW_LAN_DEV);
 
 #ifdef STAR_GSW_FSQF_ISR
@@ -2183,6 +2214,12 @@ static void star_gsw_buffer_free(void)
 	}
 
 	if (txring.vir_addr) {
+		for (i = 0; i < STAR_GSW_MAX_TFD_NUM; i++) {
+			if (txring.skb_ptr[i]) {
+				dev_kfree_skb_any(txring.skb_ptr[i]);
+				txring.skb_ptr[i] = NULL;
+			}
+		}
 		pci_free_consistent(NULL, STAR_GSW_MAX_TFD_NUM * sizeof(STAR_GSW_TXDESC), txring.vir_addr, txring.phy_addr);
 	}
 }
@@ -2680,7 +2717,13 @@ void star_gsw_receive_packet(int mode)
 #endif
 	int i, rxcount = 0;
 	GSW_READ_FSSD(fssd_current);
-	fssd_index = (fssd_current - (u32)rxring.phy_addr) >> 4;
+	if ((u32)fssd_current < (u32)rxring.phy_addr) {
+		goto receive_packet_exit;
+	}
+	fssd_index = ((u32)fssd_current - (u32)rxring.phy_addr) >> 4;
+	if (fssd_index < 0 || fssd_index >= STAR_GSW_MAX_RFD_NUM) {
+		goto receive_packet_exit;
+	}
 
 	if (fssd_index > rxring.cur_index) {
 		rxcount = fssd_index - rxring.cur_index;
@@ -3403,12 +3446,15 @@ static int star_gsw_set_lan_mac_addr(struct net_device *dev, void *addr)
 {
 	struct sockaddr *sock_addr = addr;
 	struct star_gsw_private *priv = netdev_priv(dev);
+	unsigned long flags;
 
-	spin_lock_irq(&priv->lock);
+	if (!is_valid_ether_addr(sock_addr->sa_data)) {
+		return -EINVAL;
+	}
+	spin_lock_irqsave(&priv->lock, flags);
 	memcpy(dev->dev_addr, sock_addr->sa_data, dev->addr_len);
+	spin_unlock_irqrestore(&priv->lock, flags);
 	star_gsw_set_mac_addr(LAN_GID, sock_addr->sa_data, dev->addr_len);
-	//star_gsw_set_mac_addr(0, sock_addr->sa_data, dev->addr_len);
-	spin_unlock_irq(&priv->lock);
 
 	return 0;
 }
@@ -3417,11 +3463,15 @@ static int star_gsw_set_wan_mac_addr(struct net_device *dev, void *addr)
 {
 	struct sockaddr *sock_addr = addr;
 	struct star_gsw_private *priv = netdev_priv(dev);
+	unsigned long flags;
 
-	spin_lock_irq(&priv->lock);
-	//star_gsw_set_mac_addr(1, sock_addr->sa_data, dev->addr_len);
+	if (!is_valid_ether_addr(sock_addr->sa_data)) {
+		return -EINVAL;
+	}
+	spin_lock_irqsave(&priv->lock, flags);
+	memcpy(dev->dev_addr, sock_addr->sa_data, dev->addr_len);
+	spin_unlock_irqrestore(&priv->lock, flags);
 	star_gsw_set_mac_addr(WAN_GID, sock_addr->sa_data, dev->addr_len);
-	spin_unlock_irq(&priv->lock);
 
 	return 0;
 }
@@ -3431,10 +3481,15 @@ static int star_gsw_set_ewc_mac_addr(struct net_device *dev, void *addr)
 {
 	struct sockaddr *sock_addr = addr;
 	struct star_gsw_private *priv = netdev_priv(dev);
+	unsigned long flags;
 
-	spin_lock_irq(&priv->lock);
+	if (!is_valid_ether_addr(sock_addr->sa_data)) {
+		return -EINVAL;
+	}
+	spin_lock_irqsave(&priv->lock, flags);
+	memcpy(dev->dev_addr, sock_addr->sa_data, dev->addr_len);
+	spin_unlock_irqrestore(&priv->lock, flags);
 	star_gsw_set_mac_addr(2, sock_addr->sa_data, dev->addr_len);
-	spin_unlock_irq(&priv->lock);
 
 	return 0;
 }
