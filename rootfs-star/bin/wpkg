@@ -277,7 +277,12 @@ cmd_list() {
 		echo "wpkg: package index missing; run 'wpkg update' first" >&2
 		return 1
 	fi
-	awk -v idir="$INSTALLED_DIR" '
+	_inst_names=""
+	for _mf in $(find "$INSTALLED_DIR" -maxdepth 1 -type f -name '*.meta' 2>/dev/null | sort); do
+		[ -f "$_mf" ] || continue
+		_inst_names="${_inst_names} $(basename "$_mf" .meta)"
+	done
+	awk -v instlist=" ${_inst_names} " '
 		BEGIN { RS=""; FS="\n" }
 		{
 			p=""; v=""; s=""; d=""
@@ -289,9 +294,7 @@ cmd_list() {
 				else if (line ~ /^Description:/) { d=line; sub(/^Description:[ \t]*/,"",d) }
 			}
 			if (p != "") {
-				st = "[ ]"
-				f = idir "/" p ".meta"
-				if ((getline dummy < f) >= 0) { st = "[i]"; close(f) }
+				st = (index(instlist, " " p " ") > 0) ? "[i]" : "[ ]"
 				printf "%s %-14s %-10s %8s B  %s\n", st, p, v, s, d
 			}
 		}
@@ -692,10 +695,13 @@ cmd_status_json() {
 		"$_erepo" "$AUTO_RESTORE" "$_ttot" "$_tfree" "$_oused" "$_jtot" "$_jused" "$_icnt"
 
 	_first=1
+	_instmap=""
 	for _mf in $(find "$INSTALLED_DIR" -maxdepth 1 -type f -name '*.meta' 2>/dev/null | sort); do
 		[ -f "$_mf" ] || continue
 		_p=$(basename "$_mf" .meta)
-		_v=$(meta_field "$_p" Version | json_esc)
+		_rv=$(meta_field "$_p" Version)
+		_instmap="${_instmap} ${_p}=${_rv}"
+		_v=$(printf '%s' "$_rv" | json_esc)
 		_sz=$(meta_field "$_p" Installed-Size)
 		case "$_sz" in ''|*[!0-9]*) _sz=0 ;; esac
 		_dp=$(meta_field "$_p" Depends | json_esc)
@@ -707,7 +713,7 @@ cmd_status_json() {
 	printf '],"available":['
 
 	if [ -f "$INDEX_FILE" ]; then
-		awk -v idir="$INSTALLED_DIR" '
+		awk -v instmap="$_instmap" '
 			function jesc(s) {
 				gsub(/\\/, "\\\\", s)
 				gsub(/"/, "\\\"", s)
@@ -715,7 +721,16 @@ cmd_status_json() {
 				gsub(/\t/, "\\t", s)
 				return s
 			}
-			BEGIN { RS=""; FS="\n"; first = 1 }
+			BEGIN {
+				RS=""; FS="\n"; first = 1
+				n = split(instmap, pairs, " ")
+				for (k = 1; k <= n; k++) {
+					eq = index(pairs[k], "=")
+					if (eq > 1) {
+						iv[substr(pairs[k], 1, eq - 1)] = substr(pairs[k], eq + 1)
+					}
+				}
+			}
 			{
 				p=""; v=""; sz=0; isz=0; dp=""; ds=""
 				for (i=1; i<=NF; i++) {
@@ -728,20 +743,7 @@ cmd_status_json() {
 					else if (line ~ /^Description:/) { ds=line; sub(/^Description:[ \t]*/,"",ds) }
 				}
 				if (p != "") {
-					inst = "false"; iver = ""
-					mf = idir "/" p ".meta"
-					while ((getline ml < mf) > 0) {
-						inst = "true"
-						nml = split(ml, mlines, "\n")
-						for (j = 1; j <= nml; j++) {
-							sub(/\r$/, "", mlines[j])
-							if (index(mlines[j], "Version:") == 1) {
-								iver = substr(mlines[j], 9)
-								sub(/^[ \t]+/, "", iver); sub(/[ \t]*$/, "", iver)
-							}
-						}
-					}
-					close(mf)
+					if (p in iv) { inst = "true"; iver = iv[p] } else { inst = "false"; iver = "" }
 					if (!first) printf ","
 					first = 0
 					printf "{\"name\":\"%s\",\"version\":\"%s\",\"size\":%d,\"installed_kb\":%d,\"depends\":\"%s\",\"description\":\"%s\",\"installed\":%s,\"installed_version\":\"%s\"}",
