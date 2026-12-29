@@ -27,6 +27,19 @@ JOBS="$(nproc 2>/dev/null || echo 2)"
 
 mkdir -p "${SYSROOT_OPT}/include" "${SYSROOT_OPT}/lib" "${WORK_DIR}" "${SRC_CACHE}" "${OUT_DIR}"
 
+# Router libuClibc-0.9.29.so exports on_exit (not atexit); build a shared PIC compat object once
+ATEXIT_COMPAT_O="${WORK_DIR}/atexit_compat.o"
+if [ "${FETCH_ONLY:-0}" != "1" ] && [ -x "${TOOLCHAIN_BIN}/${CC}" ] && [ ! -f "${ATEXIT_COMPAT_O}" ]; then
+	cat > "${WORK_DIR}/atexit_compat.c" <<'EOF'
+extern int on_exit(void (*fn)(int, void *), void *arg);
+int atexit(void (*fn)(void))
+{
+	return on_exit((void (*)(int, void *))fn, (void *)0);
+}
+EOF
+	"${CC}" -Os -march=armv4 -msoft-float -fPIC -c "${WORK_DIR}/atexit_compat.c" -o "${ATEXIT_COMPAT_O}"
+fi
+
 download_src() {
 	local out="$1"
 	shift

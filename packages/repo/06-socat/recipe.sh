@@ -27,6 +27,7 @@ cd "${SRC}"
 	--disable-libwrap \
 	CFLAGS="${PKG_CFLAGS}" \
 	LDFLAGS="${PKG_LDFLAGS}" \
+	LIBS="${ATEXIT_COMPAT_O}" \
 	ac_cv_have_z_modifier=no \
 	ac_cv_lib_rt_clock_gettime=no \
 	ac_cv_search_clock_gettime=no \

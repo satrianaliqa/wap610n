@@ -27,7 +27,7 @@ cd "${SRC}"
 	--disable-dbus \
 	ac_cv_linux_vers=2 \
 	CFLAGS="${PKG_CFLAGS}" \
-	LDFLAGS="${PKG_LDFLAGS}"
+	LDFLAGS="${PKG_LDFLAGS} ${ATEXIT_COMPAT_O}"
 
 make -j"${JOBS}" shared
 make DESTDIR="${SYSROOT_OPT%/opt}" install install-shared || make DESTDIR="${SYSROOT_OPT%/opt}" install

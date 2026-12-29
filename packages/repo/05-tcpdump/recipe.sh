@@ -28,7 +28,7 @@ cd "${SRC}"
 	td_cv_buggygetaddrinfo=no \
 	CFLAGS="${PKG_CFLAGS}" \
 	LDFLAGS="${PKG_LDFLAGS}" \
-	LIBS="-lpcap"
+	LIBS="-lpcap ${ATEXIT_COMPAT_O}"
 
 make -j"${JOBS}"
 install -m 755 tcpdump "${STAGE}/sbin/tcpdump"
