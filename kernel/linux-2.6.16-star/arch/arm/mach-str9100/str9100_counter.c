@@ -39,6 +39,7 @@
 #include <asm/uaccess.h>
 #include <asm/mach/irq.h>
 #include <asm/mach/time.h>
+#include <asm/arch/system.h>
 
 u64 volatile str9100_counter_tick;
 EXPORT_SYMBOL(str9100_counter_tick);
