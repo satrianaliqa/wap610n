@@ -18,6 +18,11 @@ tar -xzf "${TAR}" -C "${WORK_DIR}"
 mkdir -p "${STAGE}/bin"
 
 cd "${SRC}"
+# Linux 2.6.16 / uClibc 0.9.29 ARM headers lack SYS_ioprio_get/set
+sed -i \
+	-e 's/syscall(SYS_ioprio_get,[^)]*)/(-1)/g' \
+	-e 's/syscall(SYS_ioprio_set,[^)]*)/(-1)/g' \
+	Process.c
 ./configure \
 	--host="${HOST_TRIPLET}" \
 	--prefix=/opt \
