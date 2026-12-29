@@ -231,6 +231,39 @@ else
             exit 1
         fi
 
+        # Check newly enabled familiar Linux BusyBox applets and cron spool directory
+        BB_NEW_OK=1
+        for app in diff patch unzip bzip2 crond crontab time fuser nmeter ipcalc pscan telnet resize reset od dc setsid mountpoint cryptpw bbconfig; do
+            found=0
+            for d in /tmp/mnt_chk/bin /tmp/mnt_chk/sbin /tmp/mnt_chk/usr/bin /tmp/mnt_chk/usr/sbin; do
+                if [ -L \"\$d/\$app\" ]; then
+                    found=1
+                    break
+                fi
+            done
+            if [ \$found -eq 0 ]; then
+                echo \"   ❌ Missing expected BusyBox applet symlink: \$app\"
+                BB_NEW_OK=0
+            fi
+        done
+        if [ ! -d /tmp/mnt_chk/var/spool/cron/crontabs ]; then
+            echo '   ❌ Missing /var/spool/cron/crontabs directory'
+            BB_NEW_OK=0
+        fi
+        for stale in fdisk hwclock ifup ifdown swapon swapoff mkswap pivot_root switch_root sulogin dhcprelay inetd rdate readprofile uncompress; do
+            for d in /tmp/mnt_chk/bin /tmp/mnt_chk/sbin /tmp/mnt_chk/usr/bin /tmp/mnt_chk/usr/sbin; do
+                if [ -L \"\$d/\$stale\" ] && readlink \"\$d/\$stale\" 2>/dev/null | grep -q 'busybox'; then
+                    echo \"   ❌ Stale disabled BusyBox symlink found: \${d#/tmp/mnt_chk}/\$stale\"
+                    BB_NEW_OK=0
+                fi
+            done
+        done
+        if [ \$BB_NEW_OK -eq 1 ]; then
+            echo '   - BusyBox Extended Applets      : ✅ 20/20 ADA, cron spool OK, 0 stale symlinks'
+        else
+            exit 1
+        fi
+
         # Check Dropbear and Web Server (ensure freshly compiled webs, not legacy 2011 wlan.tar.gz blob)
         WEBS_BIN=/tmp/mnt_chk/root/mtlk/web/webs
         if [ -x /tmp/mnt_chk/usr/sbin/dropbear ] && [ -x \"\$WEBS_BIN\" ]; then

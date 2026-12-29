@@ -173,8 +173,7 @@ iwlist wlan0 scanning > /tmp/ap_list.catch &
 # Run drvhlpr script
 if [ ! -e /tmp/init_failed ]
 then
-	DRVHLPR_COUNT=`ps | grep drvhlpr | grep -c -v grep`
-	if [ $DRVHLPR_COUNT = 0 ]
+	if ! pidof drvhlpr >/dev/null 2>&1
 	then
 		echo call drvhlpr
 		/bin/sh ./mtlk_drvhlpr.sh &

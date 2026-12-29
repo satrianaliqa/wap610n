@@ -1,5 +1,6 @@
 #!/bin/sh
 # This is the script that configures the security mode.
+umask 077
 
 #SVN id: $Id: mtlk_init_wps.sh 3839 2009-06-09 08:29:57Z efratl $
 
@@ -411,3 +412,10 @@ then
 fi 
 dos2unix "$WSC_CONF_FILE"
 chmod 600 "$WSC_CONF_FILE"
+
+# Clean up any corrupt regular files at WPS FIFO paths before wsccmd recreates real FIFOs
+for _wps_fifo in /tmp/WPS_CMD /tmp/WPS_PBC /tmp/WPS_WSC_MSG /tmp/WPS_WSC_STATUS /tmp/WPS_PIN_ENROLLEE /tmp/WPS_SSID_AP /tmp/WPS_MAC_AP /tmp/WPS_SELECT_AP; do
+	if [ -e "$_wps_fifo" ] && [ ! -p "$_wps_fifo" ]; then
+		rm -f "$_wps_fifo"
+	fi
+done

@@ -81,6 +81,11 @@ case "$MODE" in
         mbps=$(( (MB * 8) / dur ))
         echo "[+] Transmitted ${MB} MB in ${dur}s (~$mbps Mbps)"
         ;;
+    -h|--help|help)
+        echo "Usage: nettest server [port]"
+        echo "       nettest client <target_ip> [port] [MB]"
+        exit 0
+        ;;
     *)
         echo "Usage: nettest server [port]"
         echo "       nettest client <target_ip> [port] [MB]"

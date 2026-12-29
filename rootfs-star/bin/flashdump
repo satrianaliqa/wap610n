@@ -13,6 +13,7 @@ PART="$1"
 OUTFILE="$2"
 
 usage() {
+    local code="${1:-1}"
     echo "Usage: flashdump <partition> [output_file|-]"
     echo ""
     echo "Partitions:"
@@ -29,10 +30,17 @@ usage() {
     echo "File mode examples:"
     echo "  flashdump nvram /tmp/nvram.dump"
     echo "  flashdump bootloader /tmp/uboot.dump"
-    exit 1
+    exit "$code"
 }
 
-[ -z "$PART" ] && usage
+case "$PART" in
+    -h|--help|help)
+        usage 0
+        ;;
+    "")
+        usage 1
+        ;;
+esac
 
 case "$PART" in
     kernel|firmware|fw)

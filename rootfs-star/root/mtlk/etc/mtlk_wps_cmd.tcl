@@ -205,16 +205,31 @@ proc init_wps_logging {} {
 }
 
 
+# Safely write to an existing WPS FIFO (never create a corrupt regular file)
+proc write_wps_fifo {fifo val} {
+	if {[file exists $fifo] && [file type $fifo] eq "fifo"} {
+		if {[catch {exec echo $val > $fifo} err]} {
+			debug_puts "mtlk_wps_cmd.tcl: failed writing FIFO '$fifo': $err"
+			return 0
+		}
+		return 1
+	}
+	debug_puts "mtlk_wps_cmd.tcl: FIFO missing or not a fifo: '$fifo'"
+	return 0
+}
+
 # Send WPS registration command to the command and PBC FIFO's
 proc WPS_Registration {cmd pbc} {
 	debug_puts "WPS_Registration cmd=$cmd pbc=$pbc"
-	exec echo $cmd > ${::FIFO_CMD}
-	exec echo $pbc > ${::FIFO_PBC}
+	if {![write_wps_fifo ${::FIFO_CMD} $cmd]} {
+		return 0
+	}
+	return [write_wps_fifo ${::FIFO_PBC} $pbc]
 }
 
 # Send the Enrollee PIN to the FIFO
 proc WPS_SendEnrolleePIN {pin} {
-	exec echo $pin > ${::FIFO_PIN_ENROLLEE}
+	return [write_wps_fifo ${::FIFO_PIN_ENROLLEE} $pin]
 }
 
 # Stop the WPS Message loop
@@ -448,7 +463,7 @@ proc WPSActionStart {} {
 
 # In the AP - don't stop wsccmd, instead, notify it using the WPS_CMD FIFO
 proc WPSActionAPAbort {} {
-	exec echo $::CMD_AP_ABORT > ${::FIFO_CMD}
+	write_wps_fifo ${::FIFO_CMD} $::CMD_AP_ABORT
 }
 
 # Check if we're in progress (
@@ -644,7 +659,13 @@ if {$action == "-h" || $action == "/h" || $action == "help" || $action == "-help
 # Configure enrollee via PIN	
 if {$action =="conf_via_pin" } {
 	set actionValid 1
-	
+
+	if {[getWPSProcessCount] == 0 && [get_param NonProc_WPS_ActivateWPS $wlan] != 1} {
+		debug_puts "mtlk_wps_cmd.tcl: conf_via_pin ignored because WPS is disabled and wsccmd is not running"
+		release_wps_cmd_lock
+		exit 0
+	}
+
 	startWPSLedBlink
 	
 	set AP_SSID [get_param NonProc_ESSID $wlan]
@@ -684,8 +705,8 @@ if {$action =="conf_via_pin" } {
 	} elseif {$network_type== $STA} { 
 		#exteranl registrar
 		if {$enrollee_type == $AP_enrollee} {
-			exec echo $CMD_REG_CONF_AP > ${::FIFO_CMD}
-			exec echo "${AP_SSID}" > ${::FIFO_SSID_AP}
+			write_wps_fifo ${::FIFO_CMD} $CMD_REG_CONF_AP
+			write_wps_fifo ${::FIFO_SSID_AP} "${AP_SSID}"
 		}
 		if {$enrollee_type == $STA_enrollee} {
 			WPS_Registration $CMD_REG_CONF_STA $NOT_PBC
@@ -698,7 +719,13 @@ if {$action =="conf_via_pin" } {
 # Configure enrollee via PBC
 if {$action =="conf_via_pbc" } {
 	if {$network_type==2} {
-	
+
+		if {[getWPSProcessCount] == 0 && [get_param NonProc_WPS_ActivateWPS $wlan] != 1} {
+			debug_puts "mtlk_wps_cmd.tcl: conf_via_pbc ignored because WPS is disabled and wsccmd is not running"
+			release_wps_cmd_lock
+			exit 0
+		}
+
 		startWPSLedBlink
 		
 		set actionValid 1
@@ -747,7 +774,7 @@ if {$action =="get_conf_via_pin" } {
 		update_wps_action "get_conf_via_pin"
 		
 		if {$network_type== $AP} {
-			exec echo $CMD_AP_GET_CONF > ${::FIFO_CMD}
+			write_wps_fifo ${::FIFO_CMD} $CMD_AP_GET_CONF
 		}
 		if {$network_type== $STA} {
 			WPS_Registration $CMD_STA_GET_CONF $NOT_PBC
@@ -755,7 +782,7 @@ if {$action =="get_conf_via_pin" } {
 			if {$manual_AP != "" } {
 				set ::ap_select $manual_AP
 			}
-			exec echo $::ap_select > ${::FIFO_USER_SELECT_AP}
+			write_wps_fifo ${::FIFO_USER_SELECT_AP} $::ap_select
 		}	
 	} else {
 		puts "mtlk_wps_cmd.tcl:This action is not valid for AP"
@@ -835,7 +862,7 @@ if {$action =="ap_selected_from_list" } {
 		resetStartTime				
 		
 		# send the command to the FIFO's
-		exec echo $mac > ${::FIFO_MAC_AP}
+		write_wps_fifo ${::FIFO_MAC_AP} $mac
 	} else {
 		puts "mtlk_wps_cmd.tcl:This action is not valid for AP"
 	}

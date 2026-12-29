@@ -96,9 +96,15 @@ proc kill_msg_loops {} {
 
 if {$action =="start" } {
 	
-	set ps [split [exec ps | grep "$::WPS_MSG_LOOP_TCL"] "\n"]
-	set count [llength $ps]
-	if {$count>2} {
+	set ps ""
+	catch {set ps [split [exec ps | grep "$::WPS_MSG_LOOP_TCL" | grep -v grep] "\n"]}
+	set count 0
+	foreach line $ps {
+		if {[string trim $line] != ""} {
+			incr count
+		}
+	}
+	if {$count > 1} {
 		debug_puts "$::WPS_MSG_LOOP_TCL:can't start - already running"
 		exit 1
 	}
@@ -125,7 +131,18 @@ if {$action =="stop" } {
 if {$action =="start_msg" } {
 	debug_puts "$::WPS_MSG_LOOP_TCL:start msg loop.Waiting for messages."
 	set msg_file ""
+	set missCount 0
 	while {0 == 0 } {
+		if {![file exists ${::FIFO_MSG}] || [file type ${::FIFO_MSG}] ne "fifo"} {
+			incr missCount
+			if {$missCount >= 15} {
+				debug_puts "$::WPS_MSG_LOOP_TCL: FIFO_MSG missing for 15s; exiting"
+				exit 0
+			}
+			sleep 1
+			continue
+		}
+		set missCount 0
 		if {[catch {set msg_file [open "${::FIFO_MSG}" "r+"]} err]} {
 			puts $err
 			sleep 1
@@ -150,7 +167,18 @@ if {$action =="start_msg" } {
 if {$action =="start_code" } {
 	debug_puts "$::WPS_MSG_LOOP_TCL:start code loop.Waiting for WPS code events"
 	set results_file ""
+	set missCount 0
 	while {0 == 0 } {
+		if {![file exists ${::FIFO_STATUS}] || [file type ${::FIFO_STATUS}] ne "fifo"} {
+			incr missCount
+			if {$missCount >= 15} {
+				debug_puts "$::WPS_MSG_LOOP_TCL: FIFO_STATUS missing for 15s; exiting"
+				exit 0
+			}
+			sleep 1
+			continue
+		}
+		set missCount 0
 		if {[catch {set results_file [open "${::FIFO_STATUS}" "r+"]} err]} {
 			puts $err
 			sleep 1

@@ -385,6 +385,78 @@ else
 	pass "Host path leak guard clean (zero hardcoded host paths)"
 fi
 
+# 5e. BusyBox symlink consistency guard (no symlink for disabled applet in .config)
+BB_CFG="boards/star-6.7.2-mtlk-U-Media-vela/busybox/.config"
+BB_SYMLINK_ERRS="$TMP_DIR/bb_symlinks.log"
+if [ -f "$BB_CFG" ]; then
+	python3 - "$BB_CFG" >"$BB_SYMLINK_ERRS" 2>&1 <<'PY'
+import os, sys
+
+cfg_path = sys.argv[1]
+enabled = set()
+with open(cfg_path, "r") as f:
+    for line in f:
+        s = line.strip()
+        if s.startswith("CONFIG_") and s.endswith("=y"):
+            enabled.add(s[7:-2])
+
+# Special applet-to-CONFIG mappings in BusyBox 1.8.1
+mapping = {
+    "[": "TEST", "[[": "TEST", "ash": "ASH", "sh": "FEATURE_SH_IS_ASH",
+    "bzcat": "BUNZIP2", "egrep": "FEATURE_GREP_EGREP_ALIAS",
+    "fgrep": "FEATURE_GREP_FGREP_ALIAS", "lzmacat": "UNLZMA",
+    "pkill": "PGREP", "poweroff": "HALT", "reboot": "HALT",
+    "killall": "KILL", "killall5": "KILL", "zcat": "GUNZIP",
+    "unix2dos": "DOS2UNIX", "linuxrc": "FEATURE_INITRD",
+    "udhcpc": "APP_UDHCPC", "udhcpd": "APP_UDHCPD",
+    "dumpleases": "APP_DUMPLEASES", "dhcprelay": "APP_DHCPRELAY",
+    "sysctl": "BB_SYSCTL", "ether-wake": "ETHER_WAKE",
+    "start-stop-daemon": "START_STOP_DAEMON", "run-parts": "RUN_PARTS",
+    "swapoff": "SWAPONOFF", "swapon": "SWAPONOFF",
+    "fsck.minix": "FSCK_MINIX", "mkfs.minix": "MKFS_MINIX",
+    "ifup": "IFUPDOWN", "ifdown": "IFUPDOWN",
+    "ftpget": "FTPGET", "ftpput": "FTPPUT",
+}
+
+errs = []
+for d in ("rootfs-star/bin", "rootfs-star/sbin", "rootfs-star/usr/bin", "rootfs-star/usr/sbin"):
+    if not os.path.isdir(d):
+        continue
+    for name in sorted(os.listdir(d)):
+        p = os.path.join(d, name)
+        if not os.path.islink(p):
+            continue
+        tgt = os.readlink(p)
+        if "busybox" not in tgt:
+            continue
+        key = mapping.get(name, name.upper().replace("-", "_").replace(".", "_"))
+        if key not in enabled:
+            errs.append(f"{p} -> {tgt} (CONFIG_{key} not enabled)")
+
+if errs:
+    print("\n".join(errs))
+    sys.exit(1)
+PY
+	if [ -s "$BB_SYMLINK_ERRS" ]; then
+		fail "Stale BusyBox symlink(s) found for disabled applets:"
+		sed 's/^/      /' "$BB_SYMLINK_ERRS"
+	else
+		pass "BusyBox symlink consistency guard clean (0 stale symlinks vs .config)"
+	fi
+fi
+
+# 5f. Custom CLI --help exit-0 checks
+CLI_HELP_OK=1
+for cli in flashdump curl nettest; do
+	if ! /bin/sh "rootfs-star/bin/$cli" --help >/dev/null 2>&1; then
+		fail "rootfs-star/bin/$cli --help did not exit 0"
+		CLI_HELP_OK=0
+	fi
+done
+if [ "$CLI_HELP_OK" -eq 1 ]; then
+	pass "Custom CLI --help checks passed (flashdump, curl, nettest exit 0)"
+fi
+
 # ------------------------------------------------------------------
 # 6. Unit & Route Tests (tests/)
 # ------------------------------------------------------------------

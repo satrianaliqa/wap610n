@@ -23,6 +23,7 @@ NL='
 '
 
 usage() {
+    local code="${1:-1}"
     echo "Usage: curl [options] <url>"
     echo "Options:"
     echo "  -d, --data <data>       HTTP POST data"
@@ -37,7 +38,7 @@ usage() {
     echo "  -X, --request <command> Specify request method (GET/POST/PUT/DELETE)"
     echo "  -k, --insecure          Allow insecure connections (ignored)"
     echo "  -L, --location          Follow redirects"
-    exit 1
+    exit "$code"
 }
 
 # Base64 encoder: use BusyBox native uuencode -m (C speed), fallback to precomputed AWK table
@@ -188,7 +189,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         -h|--help)
-            usage
+            usage 0
             ;;
         -*)
             [ "$SILENT" -eq 0 ] && echo "curl: option $1 not supported" >&2

@@ -114,13 +114,30 @@ show_hardware() {
     echo ""
 }
 
+show_tools() {
+    echo -e "${GREEN}[+] 🧰 FAMILIAR LINUX & BUSYBOX UTILITIES:${RESET}"
+    echo -e "    ${BOLD}diff / patch / ed${RESET}     - Compare files/dirs, apply unified diffs, line editor"
+    echo -e "    ${BOLD}unzip / bzip2 / cpio${RESET}  - Archive tools (plus ${BOLD}ar${RESET}, ${BOLD}tar -j${RESET}, ${BOLD}lzmacat${RESET})"
+    echo -e "    ${BOLD}crond / crontab${RESET}       - Scheduled jobs (${BOLD}/var/spool/cron/crontabs${RESET})"
+    echo -e "    ${BOLD}time / fuser / nmeter${RESET} - Execution timing, open-file PIDs, live system meter"
+    echo -e "    ${BOLD}ipcalc / pscan${RESET}        - CIDR subnet calculator and TCP port scanner"
+    echo -e "    ${BOLD}telnet / ftpget / put${RESET} - Interactive TCP telnet client and FTP transfer"
+    echo -e "    ${BOLD}od / dc / cal / yes${RESET}   - Octal/hex dump, RPN calculator, calendar, repeat output"
+    echo -e "    ${BOLD}reset / resize / tty${RESET}  - Terminal recovery and window size detection"
+    echo -e "    ${BOLD}setsid / mountpoint${RESET}   - New session launcher and mountpoint check"
+    echo -e "    ${BOLD}pipe_progress / tcpsvd${RESET}- Pipeline progress meter and TCP/UDP service daemon"
+    echo -e "    ${BOLD}cryptpw / bbconfig${RESET}    - Password hashing and BusyBox build config dump"
+    echo -e "    ${BOLD}md5sum -c / date -I${RESET}   - Checksum verification and ISO-8601 date formatting"
+    echo ""
+}
+
 show_footer() {
     echo -e "${CYAN}=============================================================================${RESET}"
     echo -e "  ${BOLD}QUICK TIPS:${RESET}"
     echo -e "  • Check CPU/RAM load:    ${BOLD}sysmon${RESET} or ${BOLD}sysmon -l${RESET}"
     echo -e "  • Reverse SSH out:       ${BOLD}ssh -N -R 2222:localhost:22 user@your-server${RESET}"
     echo -e "  • Download via HTTP:     ${BOLD}curl -O http://remote/file.bin${RESET}"
-    echo -e "  • Filter this help:      ${BOLD}help wifi${RESET} | ${BOLD}help net${RESET} | ${BOLD}help sys${RESET} | ${BOLD}help flash${RESET}"
+    echo -e "  • Filter this help:      ${BOLD}help wifi${RESET} | ${BOLD}help net${RESET} | ${BOLD}help sys${RESET} | ${BOLD}help tools${RESET} | ${BOLD}help flash${RESET}"
     echo -e "${CYAN}=============================================================================${RESET}"
 }
 
@@ -149,12 +166,17 @@ case "$SECTION" in
         show_header
         show_hardware
         ;;
+    tools|linux|busybox|utils)
+        show_header
+        show_tools
+        ;;
     *)
         show_header
         show_wifi
         show_net
         show_remote
         show_sys
+        show_tools
         show_flash
         show_hardware
         show_footer

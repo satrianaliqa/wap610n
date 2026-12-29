@@ -28,6 +28,14 @@ CLEAN:
 .PHONY: CONF COMP CLEAN INSTALL STRIP FORCE
 
 INSTALL: FORCE
+	for d in "$(E_DEST)/bin" "$(E_DEST)/sbin" "$(E_DEST)/usr/bin" "$(E_DEST)/usr/sbin"; do \
+		[ -d "$$d" ] || continue; \
+		for f in "$$d"/*; do \
+			[ -L "$$f" ] || continue; \
+			tgt=$$(readlink "$$f" 2>/dev/null || true); \
+			case "$$tgt" in *busybox) rm -f "$$f" ;; esac; \
+		done; \
+	done
 	$(MAKE) -f Makefile.size install
 	install -m 755 ./busybox_unstripped $(E_DEST)/bin/busybox
 

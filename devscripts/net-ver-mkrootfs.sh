@@ -37,6 +37,15 @@ else
 			if [ "${subdir}" = "lib" ]; then
 				SUBDIR_EXCLUDES="${SUBDIR_EXCLUDES} --exclude=libcrypto.so* --exclude=libssl.so* --exclude=libexpat.so*"
 			fi
+			if [ "${subdir}" = "bin" ] || [ "${subdir}" = "sbin" ] || [ "${subdir}" = "usr" ]; then
+				while IFS= read -r bb_link; do
+					[ -n "${bb_link}" ] || continue
+					case "${bb_link}" in
+						*[\[\*\?]*) continue ;;
+					esac
+					SUBDIR_EXCLUDES="${SUBDIR_EXCLUDES} --exclude=${bb_link}"
+				done < <(find "${STAR_DIR}/${subdir}" -type l -lname '*busybox*' -printf '%P\n' 2>/dev/null)
+			fi
 			mkdir -p "${ROOTFS_DIR}/${subdir}"
 			tar -C "${STAR_DIR}/${subdir}" ${SUBDIR_EXCLUDES} -cf - . | tar -C "${ROOTFS_DIR}/${subdir}" -xf - || {
 				echo "ERROR: Failed to sync ${STAR_DIR}/${subdir}"
@@ -424,6 +433,7 @@ ensure_rootfs_dirs() {
 	local base="$1"
 	mkdir -p "$base/proc" "$base/sys" "$base/tmp" "$base/mnt" "$base/mnt/jffs2" \
 	         "$base/var" "$base/var/run" "$base/var/log" "$base/var/lock" \
+	         "$base/var/spool/cron/crontabs" \
 	         "$base/root" "$base/home" "$base/opt" "$base/etc" \
 	         "$base/bin" "$base/sbin" "$base/lib" "$base/usr/bin" "$base/usr/sbin" \
 	         "$base/dev" "$base/dev/pts" "$base/dev/shm" "$base/dev/net" "$base/dev/input"
@@ -532,7 +542,7 @@ RD_BLOCKS=$(( ((ROOTFS_KB + 768 + 255) / 256) * 256 ))
 [ "$RD_BLOCKS" -lt 6144 ] && RD_BLOCKS=6144
 [ "$RD_BLOCKS" -gt 14336 ] && RD_BLOCKS=14336
 
-echo "--> Generating ext2 ramdisk image from ${ROOTFS_DIR} (${ROOTFS_KB} KB data -> ${RD_BLOCKS} KB ext2, 1536 inodes)..."
+echo "--> Generating ext2 ramdisk image from ${ROOTFS_DIR} (${ROOTFS_KB} KB data -> ${RD_BLOCKS} KB ext2, 1792 inodes)..."
 mkdir -p images
 rm -f images/ramdisk_2.6.16.img images/ramdisk_2.6.16.img.lzma images/ramdisk_2.6.16.img.gz
 
@@ -542,15 +552,15 @@ if command -v genext2fs >/dev/null 2>&1; then
 	if [ ! -c "${ROOTFS_DIR}/dev/console" ] && [ -f "config/rootfs-device-table.txt" ]; then
 		DEV_TABLE_ARGS="-D config/rootfs-device-table.txt"
 	fi
-	genext2fs -U -b "${RD_BLOCKS}" -N 1536 ${DEV_TABLE_ARGS} -d "${ROOTFS_DIR}" "${RD}" || {
+	genext2fs -U -m 0 -b "${RD_BLOCKS}" -N 1792 ${DEV_TABLE_ARGS} -d "${ROOTFS_DIR}" "${RD}" || {
 		echo "ERROR: genext2fs failed to generate ext2 ramdisk!"
 		exit 1
 	}
-elif mke2fs -d "${ROOTFS_DIR}" -F -b 1024 -N 1536 -m 0 "${RD}" "${RD_BLOCKS}" >/dev/null 2>&1; then
+elif mke2fs -d "${ROOTFS_DIR}" -F -b 1024 -N 1792 -m 0 "${RD}" "${RD_BLOCKS}" >/dev/null 2>&1; then
 	:
 else
 	dd if=/dev/zero of="${RD}" bs=1k count="${RD_BLOCKS}" >/dev/null 2>&1
-	mke2fs -F -b 1024 -N 1536 -m 0 "${RD}" >/dev/null 2>&1
+	mke2fs -F -b 1024 -N 1792 -m 0 "${RD}" >/dev/null 2>&1
 	MNT_DIR=/tmp/mnt_rd_$$
 	mkdir -p "${MNT_DIR}"
 	if mount -o loop "${RD}" "${MNT_DIR}" 2>/dev/null || sudo mount -o loop "${RD}" "${MNT_DIR}" 2>/dev/null; then

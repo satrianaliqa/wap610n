@@ -18,8 +18,7 @@ then
 			BRIDGE_MODE=`awk -F "=" '/^BridgeMode/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/sys.conf`
 		fi
 		
-		WPA_SUPPLICANT_COUNT=`ps | grep wpa_supplicant | grep -c -v grep`
-		if [ "$WPA_SUPPLICANT_COUNT" = "0" ]
+		if ! pidof wpa_supplicant >/dev/null 2>&1
 		then
 			if [ "$BRIDGE_MODE" != "0" ]
 			then
@@ -82,14 +81,11 @@ else
 	# Activates the Hostapd 
 	if [ "$NETWORK_TYPE" = "2" ]
 	then
-		HOSTAPD_COUNT=`ps | grep hostapd | grep -c -v grep`
-		if [ "$HOSTAPD_COUNT" = "0" ]
+		if ! pidof hostapd >/dev/null 2>&1
 		then
-			# TODO: check which script should configure that unless error in dmesege
-			#ifconfig wlan0 $IP_WLAN netmask $SUBNET_WLAN
-			# TODO: Replace the following sleep with an indication from the driver that the wls is ready
-			#sleep 3
-			$WPA_APPS_PATH/hostapd -d $WPA_CONFIGS_PATH/hostapd0.conf > /dev/null 2>/dev/null &
+			if [ -x "$WPA_APPS_PATH/hostapd" ]; then
+				$WPA_APPS_PATH/hostapd -d $WPA_CONFIGS_PATH/hostapd0.conf > /dev/null 2>/dev/null &
+			fi
 		else
 			echo "HOSTAPD_COUNT > 0"
 		fi
@@ -101,8 +97,7 @@ fi
 # Run wps application 
 if [ "$WPS_ON" = "1" ]
 then
-	WPS_COUNT=`ps | grep wsccmd | grep -c -v grep`
-	if [ "$WPS_COUNT" = "0" ]
+	if ! pidof wsccmd >/dev/null 2>&1
 	then
 		cd /tmp
 		./mtlk_init_wps.sh

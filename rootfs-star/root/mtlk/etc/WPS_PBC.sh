@@ -1,5 +1,6 @@
 #!/bin/sh
 DIAG_LOG=/bin/diag_log.sh
+[ -r /lib/wap610n_conf.sh ] && . /lib/wap610n_conf.sh
 # Hardware WPS PushButton pairing monitor daemon for WAP610N / WET610N
 
 # The monitor can be started by both early boot and WPS initialization.
@@ -44,6 +45,22 @@ trap 'exit 130' 1 2 15
 	wait_hw=`expr $wait_hw + 1`
 	done
 
+# Helper to read NonProc_WPS_ActivateWPS cleanly
+get_wps_active() {
+	if [ -f /tmp/wlan0.conf ]; then
+		if command -v wap_conf_get_file >/dev/null 2>&1; then
+			wap_conf_get_file /tmp/wlan0.conf NonProc_WPS_ActivateWPS ""
+		else
+			awk -F "=" '/^NonProc_WPS_ActivateWPS/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str; exit}' /tmp/wlan0.conf 2>/dev/null
+		fi
+	fi
+}
+
+# Do not leave a GPIO monitor running when WPS is explicitly disabled.
+if [ -f /tmp/wlan0.conf ] && [ "$(get_wps_active)" = "0" ]; then
+	exit 0
+fi
+
 WPS_PBC_GPIO=`awk -F "=" '/^WPS_PB/ {str = $2; gsub(/ /, "", str); sub(/\r/, "", str); print str}' /tmp/HW.ini 2>/dev/null`
 
 # Some board configuration files store the GPIO as a number instead of a
@@ -82,10 +99,33 @@ done
 
 if [ -n "$WPS_PBC_GPIO" ] && [ -e "$WPS_PBC_GPIO" ]; then
 	$DIAG_LOG "WPS button monitor started on $WPS_PBC_GPIO" 2>/dev/null || true
+	LAST_PRESS_SEC=-10
+	DISABLED_LOGGED=0
 	while true
 	do
 		# Wait for physical WPS button press (blocking read)
 		if cat "$WPS_PBC_GPIO" > /dev/null 2>&1; then
+			# 3-second monotonic debounce/throttle (protects against bounce & EOF tight loops)
+			read _up _ < /proc/uptime 2>/dev/null || _up=0
+			NOW_SEC="${_up%%.*}"
+			case "$NOW_SEC" in ''|*[!0-9]*) NOW_SEC=0 ;; esac
+			if [ "$LAST_PRESS_SEC" -ge 0 ] && [ "$((NOW_SEC - LAST_PRESS_SEC))" -lt 3 ] && [ "$NOW_SEC" -ge "$LAST_PRESS_SEC" ]; then
+				sleep 1
+				continue
+			fi
+			LAST_PRESS_SEC="$NOW_SEC"
+
+			# Re-check whether WPS is currently enabled before touching FIFOs or spawning Tcl loops
+			if [ -f /tmp/wlan0.conf ] && [ "$(get_wps_active)" != "1" ]; then
+				if [ "$DISABLED_LOGGED" = "0" ]; then
+					$DIAG_LOG "WPS button pressed, but WPS is disabled" 2>/dev/null || true
+					DISABLED_LOGGED=1
+				fi
+				sleep 3
+				continue
+			fi
+			DISABLED_LOGGED=0
+
 			$DIAG_LOG "WPS button pressed; triggering pairing" 2>/dev/null || true
 			# Always prefer live network_type in /tmp/wlan0.conf because WebServer's
 			# startWPS_PBC() restarts WPS_PBC.sh with hardcoded "$2=0" even in AP mode.
