@@ -19,10 +19,12 @@ mkdir -p "${STAGE}/bin"
 
 cd "${SRC}"
 # Linux 2.6.16 / uClibc 0.9.29 ARM headers lack SYS_ioprio_get/set
+# Preserve Process.h timestamp so make does not invoke ./scripts/MakeHeader.py
 sed -i \
 	-e 's/syscall(SYS_ioprio_get,[^)]*)/(-1)/g' \
 	-e 's/syscall(SYS_ioprio_set,[^)]*)/(-1)/g' \
 	Process.c
+touch -r Process.c Process.h
 ./configure \
 	--host="${HOST_TRIPLET}" \
 	--prefix=/opt \
